@@ -3,7 +3,7 @@ from bisect import bisect_right
 from datetime import datetime, timezone
 from config import Config
 from models import Snapshot
-from data import Cache, DAY, download
+from data import Cache, DAY, HOUR, download
 from engine import (compute_regime, liquidity_gate, crowding_gate,
                     detect_setup_a, detect_setup_b, rs_flag, grade_signal)
 
@@ -18,6 +18,12 @@ def prepare(months=6, symbols=None, offline=False):
         from bybit import BybitClient
         client = BybitClient()
     cache = Cache(client, offline=offline)
+    if offline:
+        # Anchor the window to the end of the saved data, not the clock, so the same
+        # cache always gives the same backtest no matter when it is run.
+        btc = cache.index.get("BTCUSDT_60", {})
+        if btc.get("to"):
+            cache.now = btc["to"] + HOUR
     if symbols is None:
         inst_meta = cache.instruments()
         syms = sorted(inst_meta)
