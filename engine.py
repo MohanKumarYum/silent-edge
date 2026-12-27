@@ -182,7 +182,8 @@ def _targets_and_validate(entry, stop, tp1_levels, tp2_levels, cfg):
     most liquid coins (33 raw signals vs 127 with swing highs).
     """
     risk = entry - stop
-    if risk <= 0 or risk / entry > getattr(cfg, "max_stop_pct", 0.06):
+    # abs(): short setups run on sign-flipped (negative) prices, see flip()
+    if risk <= 0 or risk / abs(entry) > getattr(cfg, "max_stop_pct", 0.06):
         return None
     tp1_levels, tp2_levels = swing_highs(tp1_levels), swing_highs(tp2_levels)
     # Nearby resistance (<1R) is not a usable TP1. Fall back to configured TP1.
@@ -212,7 +213,7 @@ def _detect_setup_a_long(c1h, c4h, cfg):
     atr4 = atr4_arr[-1]
     if atr4 is None:
         return None
-    atr4_pct = atr4 / closes4[-1]
+    atr4_pct = atr4 / abs(closes4[-1])     # abs(): shorts use flipped negative prices
 
     look = c4h[-20:]
     sh_idx = max(range(len(look)), key=lambda i: look[i].high)
@@ -221,7 +222,7 @@ def _detect_setup_a_long(c1h, c4h, cfg):
     if len(after) < 2:
         return None
     min_close = min(c.close for c in after)
-    if (swing_high - min_close) / swing_high > cfg.pullback_max_drawdown_atr * atr4_pct:
+    if (swing_high - min_close) / abs(swing_high) > cfg.pullback_max_drawdown_atr * atr4_pct:
         return None
     if max(abs(c.close - c.open) for c in after) > cfg.pullback_max_bar_body_atr * atr4:
         return None
@@ -265,7 +266,7 @@ def _detect_setup_a_long(c1h, c4h, cfg):
         return None
 
     entry = last.close
-    buffer = max(cfg.stop_buffer_atr * atr1, cfg.stop_buffer_pct * entry)
+    buffer = max(cfg.stop_buffer_atr * atr1, cfg.stop_buffer_pct * abs(entry))
     stop = sweep_low - buffer
     risk = entry - stop
     if risk <= 0:
@@ -279,7 +280,7 @@ def _detect_setup_a_long(c1h, c4h, cfg):
         return None
     tp1, tp2, rr = targets
 
-    half = min(0.15 * atr1, 0.002 * entry)
+    half = min(0.15 * atr1, 0.002 * abs(entry))
     why = (f"4H uptrend intact; swept {sweep_low:.4g} and reclaimed on "
            f"{last.volume/vol_med:.1f}x volume.")
     return Signal("", "long", "A", "", entry - half, entry + half, entry,
@@ -356,7 +357,7 @@ def _detect_setup_b_long(c1h, c4h, cfg):
                 return None
 
     entry = last.close
-    buffer = max(cfg.stop_buffer_atr * atr1, cfg.stop_buffer_pct * entry)
+    buffer = max(cfg.stop_buffer_atr * atr1, cfg.stop_buffer_pct * abs(entry))
     stop = floor - buffer
     risk = entry - stop
     if risk <= 0:
@@ -370,7 +371,7 @@ def _detect_setup_b_long(c1h, c4h, cfg):
         return None
     tp1, tp2, rr = targets
 
-    half = min(0.15 * atr1, 0.002 * entry)
+    half = min(0.15 * atr1, 0.002 * abs(entry))
     why = (f"Tight {coil_len}-bar 4H coil pressing {ceiling:.4g}; "
            f"broke out on {last.volume/vol_med:.1f}x volume.")
     return Signal("", "long", "B", "", entry - half, entry + half, entry,

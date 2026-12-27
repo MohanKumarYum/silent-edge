@@ -51,7 +51,7 @@ def bb_width(closes, period=20, mult=2.0):
         m = mid[i]
         if m:
             sd = statistics.pstdev(window)
-            out[i] = (2 * mult * sd) / m
+            out[i] = (2 * mult * sd) / abs(m)   # abs(): shorts use flipped negative prices
     return out
 
 def zscore(series):

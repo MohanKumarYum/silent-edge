@@ -68,7 +68,34 @@ def test_a_short():
     assert sig.direction == "short"
     assert sig.stop > sig.entry_ref > sig.tp1 > sig.tp2
 
+def mirror(cs, k=230.0):
+    """Mirror image with positive prices: an uptrend becomes a real downtrend."""
+    return [Candle(c.ts, k - c.open, k - c.low, k - c.high, k - c.close, c.volume, c.turnover)
+            for c in cs]
+
+def test_a_short_real_prices():
+    # Real (positive) downtrend data, as the backtest and live scanner pass it.
+    cfg = Config()
+    c4 = mirror(make_4h_uptrend() + make_4h_pullback())
+    c1 = mirror(make_1h_setup_a())
+    sig = detect_setup_a("TESTUSDT", c1, c4, cfg, "short")
+    assert sig is not None, "Setup A short should fire on a real downtrend"
+    assert sig.stop > sig.entry_ref > sig.tp1 > sig.tp2 > 0
+    assert sig.entry_lo < sig.entry_ref < sig.entry_hi
+
+def test_a_short_rejects_deep_bounce():
+    # A bounce far deeper than the pullback limit must be rejected for shorts too.
+    cfg = Config()
+    cfg.pullback_max_drawdown_atr = 0.5
+    c4 = mirror(make_4h_uptrend() + make_4h_pullback())
+    c1 = mirror(make_1h_setup_a())
+    assert detect_setup_a("TESTUSDT", c1, c4, cfg, "short") is None
+    long_c4 = make_4h_uptrend() + make_4h_pullback()
+    assert detect_setup_a("TESTUSDT", make_1h_setup_a(), long_c4, cfg, "long") is None
+
 if __name__ == "__main__":
     test_a_long()
     test_a_short()
+    test_a_short_real_prices()
+    test_a_short_rejects_deep_bounce()
     print("test_setup_synthetic: PASS")
