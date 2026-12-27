@@ -1,0 +1,405 @@
+from dataclasses import dataclass
+from models import Candle, Snapshot, Signal
+from indicators import ema, atr, bb_width, zscore, percentile_rank, median
+
+def flip(candles):
+    return [Candle(c.ts, -c.open, -c.low, -c.high, -c.close, c.volume, c.turnover)
+            for c in candles]
+
+def flip_signal(sig):
+    sig.entry_lo, sig.entry_hi = -sig.entry_hi, -sig.entry_lo
+    sig.entry_ref = -sig.entry_ref
+    sig.stop, sig.tp1, sig.tp2 = -sig.stop, -sig.tp1, -sig.tp2
+    sig.direction = "short"
+    return sig
+
+def returns(candles, lookback):
+    if len(candles) < lookback + 1:
+        return 0.0
+    return candles[-1].close / candles[-1 - lookback].close - 1.0
+
+@dataclass
+class Regime:
+    trend_4h: str
+    trend_1d: str
+    ret_3bar: float
+    state: str
+    allow_long: bool
+    allow_short: bool
+    require_rs_long: bool
+    require_rw_short: bool
+    label: str
+
+def compute_regime(btc_4h, btc_1d, cfg):
+    c4 = [c.close for c in btc_4h]
+    c1 = [c.close for c in btc_1d]
+    e4 = ema(c4, cfg.btc_ema_period)
+    e1 = ema(c1, cfg.btc_ema_period)
+
+    def trend(c, e):
+        if c[-1] > e[-1] and e[-1] > e[-1 - cfg.btc_slope_bars]:
+            return "up"
+        if c[-1] < e[-1] and e[-1] < e[-1 - cfg.btc_slope_bars]:
+            return "down"
+        return "flat"
+
+    t4, t1 = trend(c4, e4), trend(c1, e1)
+    ret3 = returns(btc_4h, 3)
+
+    allow_long = allow_short = True
+    req_rs = req_rw = False
+    state = "chop"
+
+    if t4 == "down" and ret3 > 0.02:
+        state, allow_long, allow_short = "squeeze", True, False
+    elif t4 == "down" and ret3 < cfg.btc_3bar_dump_threshold:
+        state, allow_long, allow_short = "dump", False, True
+    elif t4 == "down" and cfg.btc_3bar_dump_threshold <= ret3 < cfg.btc_3bar_soft_dump:
+        state, allow_long, allow_short, req_rs = "grind_down", True, True, True
+    elif t4 == "down" and t1 == "down":
+        state, allow_long, allow_short = "bear", False, True
+    elif t4 == "up" and t1 == "up" and ret3 > cfg.btc_3bar_soft_dump:
+        state, allow_long, allow_short, req_rw = "bull", True, True, True
+    elif t4 == "up":
+        state, allow_long, allow_short, req_rw = "bull_weak", True, True, True
+    else:
+        state = "chop"
+
+    label = f"BTC 4H {t4} / 1D {t1}, 3-bar {ret3*100:+.1f}%"
+    return Regime(t4, t1, ret3, state, allow_long, allow_short,
+                  req_rs, req_rw, label)
+
+@dataclass
+class LiquidityResult:
+    passed: bool
+    reason: str
+    tier: str
+    oi_ratio: float
+
+def liquidity_gate(snap, cfg, is_weekend, now_ms):
+    floor = cfg.min_turnover_24h_usd * (cfg.weekend_turnover_mult if is_weekend else 1.0)
+    if snap.turnover24h < floor:
+        return LiquidityResult(False,
+            f"24h turnover ${snap.turnover24h/1e6:.1f}M < ${floor/1e6:.1f}M", "Low", 0)
+    oi_ratio = snap.open_interest_value / snap.turnover24h if snap.turnover24h else 999
+    if oi_ratio > cfg.max_oi_to_turnover:
+        return LiquidityResult(False,
+            f"OI/turnover {oi_ratio:.2f} > {cfg.max_oi_to_turnover}", "Low", oi_ratio)
+    if snap.spot_turnover24h > 0:
+        ds = snap.turnover24h / snap.spot_turnover24h
+        if ds > cfg.max_deriv_to_spot:
+            return LiquidityResult(False,
+                f"derivs/spot {ds:.1f}x > {cfg.max_deriv_to_spot}x", "Low", oi_ratio)
+    if snap.launch_time > 0:
+        age_days = (now_ms - snap.launch_time) / 86_400_000
+    else:
+        age_days = 0
+    if age_days < cfg.min_listing_age_days:
+        if not (snap.turnover24h > cfg.new_listing_turnover_override
+                and oi_ratio < cfg.new_listing_oi_override):
+            return LiquidityResult(False,
+                f"listed {age_days:.0f}d < {cfg.min_listing_age_days}d", "Low", oi_ratio)
+    tier = "High" if snap.turnover24h > 100_000_000 and oi_ratio < 0.8 else "Med"
+    return LiquidityResult(True, "ok", tier, oi_ratio)
+
+@dataclass
+class CrowdResult:
+    passed: bool
+    state: str
+    penalties: int
+    detail: dict
+
+def crowding_gate(direction, funding_hist_8h, oi_hist, cfg):
+    rates = [r for _, r in funding_hist_8h[-90:]]
+    current = rates[-1] if rates else 0.0
+    last3 = rates[-cfg.funding_block_settlements:]
+    sustained_high = (len(last3) == cfg.funding_block_settlements
+                      and all(r >= cfg.funding_block_8h for r in last3))
+    sustained_low = (len(last3) == cfg.funding_block_settlements
+                     and all(r <= -cfg.funding_block_8h for r in last3))
+    z = zscore(rates) if len(rates) >= 30 else 0.0
+    oi_change = 0.0
+    if len(oi_hist) >= 5 and oi_hist[-5][1] > 0:
+        oi_change = oi_hist[-1][1] / oi_hist[-5][1] - 1.0
+
+    penalties = 0
+    blocked = False
+    state = "Neutral"
+    if direction == "long":
+        if sustained_high:
+            blocked = True
+        if z > cfg.funding_z_penalty:
+            penalties += 1
+        if sustained_high and oi_change > cfg.oi_spike_pct:
+            blocked = True
+        if oi_change > cfg.oi_spike_pct and not blocked:
+            penalties += 1
+        if current <= 0.0002 and z < 0:
+            state = "Uncrowded"
+        elif current >= 0.0005 or (sustained_high and oi_change > cfg.oi_spike_pct):
+            state = "Crowded"
+    else:
+        if sustained_low:
+            blocked = True
+        if z < -cfg.funding_z_penalty:
+            penalties += 1
+        if sustained_low and oi_change > cfg.oi_spike_pct:
+            blocked = True
+        if oi_change > cfg.oi_spike_pct and not blocked:
+            penalties += 1
+        if current >= -0.0002 and z > 0:
+            state = "Uncrowded"
+        elif current <= -0.0005 or (sustained_low and oi_change > cfg.oi_spike_pct):
+            state = "Crowded"
+
+    return CrowdResult(not blocked, state, penalties,
+                       {"funding_8h": current, "z": z, "oi_change": oi_change,
+                        "sustained_high": sustained_high, "sustained_low": sustained_low})
+
+def _detect_setup_a_long(c1h, c4h, cfg):
+    if len(c1h) < 30 or len(c4h) < 60:
+        return None
+    closes4 = [c.close for c in c4h]
+    ema50 = ema(closes4, 50)
+    if not (closes4[-1] > ema50[-1] and ema50[-1] > ema50[-1 - cfg.btc_slope_bars]):
+        return None
+    atr4_arr = atr([c.high for c in c4h], [c.low for c in c4h], closes4, 14)
+    atr4 = atr4_arr[-1]
+    if atr4 is None:
+        return None
+    atr4_pct = atr4 / closes4[-1]
+
+    look = c4h[-20:]
+    sh_idx = max(range(len(look)), key=lambda i: look[i].high)
+    swing_high = look[sh_idx].high
+    after = look[sh_idx:]
+    if len(after) < 2:
+        return None
+    min_close = min(c.close for c in after)
+    if (swing_high - min_close) / swing_high > cfg.pullback_max_drawdown_atr * atr4_pct:
+        return None
+    if max(abs(c.close - c.open) for c in after) > cfg.pullback_max_bar_body_atr * atr4:
+        return None
+
+    before = look[max(0, sh_idx - 5):sh_idx]
+    if before:
+        before_low = min(c.low for c in before)
+        if (swing_high - before_low) / atr4 > cfg.late_impulse_atr:
+            return None
+
+    closes1 = [c.close for c in c1h]
+    atr1_arr = atr([c.high for c in c1h], [c.low for c in c1h], closes1, 14)
+    atr1 = atr1_arr[-1]
+    if atr1 is None:
+        return None
+    recent_low = min(c.low for c in c1h[-14:-2])
+
+    sweep_low = None
+    for k in range(cfg.reclaim_max_bars + 1, 0, -1):
+        if k >= len(c1h):
+            continue
+        bar = c1h[-k]
+        if bar.low < recent_low - cfg.sweep_atr * atr1:
+            if sweep_low is None or bar.low < sweep_low:
+                sweep_low = bar.low
+    if sweep_low is None:
+        return None
+
+    last = c1h[-1]
+    if last.close <= recent_low:
+        return None
+    rng = last.high - last.low
+    if rng <= 0 or (last.close - last.low) / rng < cfg.reclaim_close_top_pct:
+        return None
+    vol_med = median([c.volume for c in c1h[-21:-1]])
+    if vol_med == 0 or last.volume < cfg.reclaim_vol_mult * vol_med:
+        return None
+    if rng > cfg.news_candle_atr * atr1:
+        return None
+    if last.close > recent_low + cfg.extended_atr * atr4:
+        return None
+
+    entry = last.close
+    buffer = max(cfg.stop_buffer_atr * atr1, cfg.stop_buffer_pct * entry)
+    stop = sweep_low - buffer
+    risk = entry - stop
+    if risk <= 0:
+        return None
+
+    tp1_cands = [c.high for c in c4h[-40:] if c.high > entry]
+    tp1 = entry + cfg.tp1_r * risk
+    if tp1_cands:
+        tp1 = min(tp1, min(tp1_cands))
+    tp2_cands = [c.high for c in c4h[-60:] if c.high > entry + risk]
+    tp2 = entry + cfg.tp2_r * risk
+    if tp2_cands:
+        tp2 = min(tp2, max(tp2_cands))
+
+    rr = (tp2 - entry) / risk
+    if rr < cfg.min_rr:
+        return None
+
+    half = min(0.15 * atr1, 0.002 * entry)
+    why = (f"4H uptrend intact; swept {sweep_low:.4g} and reclaimed on "
+           f"{last.volume/vol_med:.1f}x volume.")
+    return Signal("", "long", "A", "", entry - half, entry + half, entry,
+                  stop, tp1, tp2, rr, "", "", "", "", why, 0, atr4, atr1)
+
+def detect_setup_a(symbol, c1h, c4h, cfg, direction):
+    if direction == "long":
+        s = _detect_setup_a_long(c1h, c4h, cfg)
+    else:
+        s = _detect_setup_a_long(flip(c1h), flip(c4h), cfg)
+        if s:
+            flip_signal(s)
+    if s:
+        s.symbol = symbol
+    return s
+
+def _detect_setup_b_long(c1h, c4h, cfg):
+    if len(c4h) < 60 or len(c1h) < 30:
+        return None
+    closes4 = [c.close for c in c4h]
+    atr4_arr = atr([c.high for c in c4h], [c.low for c in c4h], closes4, 14)
+    atr4 = atr4_arr[-1]
+    if atr4 is None:
+        return None
+
+    coil_len = None
+    for n in range(cfg.coil_max_bars, cfg.coil_min_bars - 1, -1):
+        if len(c4h) < n + 5:
+            continue
+        seg = c4h[-n:]
+        width = max(c.high for c in seg) - min(c.low for c in seg)
+        if width <= cfg.coil_max_range_atr * atr4:
+            coil_len = n
+            break
+    if coil_len is None:
+        return None
+    seg = c4h[-coil_len:]
+    ceiling = max(c.high for c in seg)
+    floor = min(c.low for c in seg)
+
+    bbw = [w for w in bb_width(closes4, 20, 2.0)[-180:] if w is not None]
+    cur_bbw = bb_width(closes4, 20, 2.0)[-1]
+    if not bbw or cur_bbw is None:
+        return None
+    if percentile_rank(bbw, cur_bbw) > cfg.coil_bb_width_pctile:
+        return None
+
+    touches = sum(1 for c in seg if abs(c.high - ceiling) <= 0.15 * atr4)
+    if touches < cfg.level_touches:
+        return None
+
+    closes1 = [c.close for c in c1h]
+    atr1_arr = atr([c.high for c in c1h], [c.low for c in c1h], closes1, 14)
+    atr1 = atr1_arr[-1]
+    if atr1 is None:
+        return None
+    last = c1h[-1]
+    if last.close <= ceiling + cfg.breakout_atr * atr1:
+        return None
+    body = abs(last.close - last.open)
+    if body > cfg.breakout_max_body_atr * atr1:
+        return None
+    vol_med = median([c.volume for c in c1h[-21:-1]])
+    if vol_med == 0 or last.volume < cfg.breakout_vol_mult * vol_med:
+        return None
+    if (last.high - last.low) > cfg.news_candle_atr * atr1:
+        return None
+
+    prior_highs = [c.high for c in c4h[-60:-coil_len] if c.high > ceiling]
+    if prior_highs:
+        wall = min(prior_highs)
+        if wall - ceiling < cfg.wall_atr * atr4:
+            if sum(1 for h in prior_highs if abs(h - wall) <= 0.15 * atr4) >= 2:
+                return None
+
+    entry = last.close
+    buffer = max(cfg.stop_buffer_atr * atr1, cfg.stop_buffer_pct * entry)
+    stop = floor - buffer
+    risk = entry - stop
+    if risk <= 0:
+        return None
+
+    tp1_cands = [c.high for c in c4h[-40:] if c.high > entry]
+    tp1 = entry + cfg.tp1_r * risk
+    if tp1_cands:
+        tp1 = min(tp1, min(tp1_cands))
+    tp2_cands = [c.high for c in c4h[-60:] if c.high > entry + risk]
+    tp2 = entry + cfg.tp2_r * risk
+    if tp2_cands:
+        tp2 = min(tp2, max(tp2_cands))
+
+    rr = (tp2 - entry) / risk
+    if rr < cfg.min_rr:
+        return None
+
+    half = min(0.15 * atr1, 0.002 * entry)
+    why = (f"Tight {coil_len}-bar 4H coil pressing {ceiling:.4g}; "
+           f"broke out on {last.volume/vol_med:.1f}x volume.")
+    return Signal("", "long", "B", "", entry - half, entry + half, entry,
+                  stop, tp1, tp2, rr, "", "", "", "", why, 0, atr4, atr1)
+
+def detect_setup_b(symbol, c1h, c4h, cfg, direction):
+    if direction == "long":
+        s = _detect_setup_b_long(c1h, c4h, cfg)
+    else:
+        s = _detect_setup_b_long(flip(c1h), flip(c4h), cfg)
+        if s:
+            flip_signal(s)
+    if s:
+        s.symbol = symbol
+    return s
+
+def detect_forming_coil(c4h, cfg):
+    if len(c4h) < cfg.coil_max_bars + 5:
+        return None
+    closes4 = [c.close for c in c4h]
+    atr4 = atr([c.high for c in c4h], [c.low for c in c4h], closes4, 14)[-1]
+    if atr4 is None:
+        return None
+    for n in range(cfg.coil_max_bars, cfg.coil_min_bars - 1, -1):
+        seg = c4h[-n:]
+        width = max(c.high for c in seg) - min(c.low for c in seg)
+        if width <= cfg.coil_max_range_atr * atr4:
+            return {"bars": n, "ceiling": max(c.high for c in seg),
+                    "floor": min(c.low for c in seg), "atr4": atr4}
+    return None
+
+def detect_forming_sweep(c1h, cfg):
+    if len(c1h) < 30:
+        return None
+    closes1 = [c.close for c in c1h]
+    atr1 = atr([c.high for c in c1h], [c.low for c in c1h], closes1, 14)[-1]
+    if atr1 is None:
+        return None
+    recent_low = min(c.low for c in c1h[-14:-2])
+    last = c1h[-1]
+    if last.low < recent_low - cfg.sweep_atr * atr1 and last.close <= recent_low:
+        return {"sweep_low": last.low, "reclaim_level": recent_low, "atr1": atr1}
+    return None
+
+def rs_flag(coin_4h, btc_4h, lookback=6, thr=0.02):
+    if len(coin_4h) < lookback + 1 or len(btc_4h) < lookback + 1:
+        return "NONE"
+    cr = returns(coin_4h, lookback)
+    br = returns(btc_4h, lookback)
+    diff = cr - br
+    if diff >= thr:
+        return "RS"
+    if diff <= -thr:
+        return "RW"
+    return "NONE"
+
+def grade_signal(sig, cfg, rs, crowd, penalties, oi_ratio):
+    if sig.rr < cfg.min_rr:
+        return None
+    if penalties > 2:
+        return None
+    aplus = (sig.rr >= cfg.aplus_rr
+             and rs in ("RS", "RW")
+             and crowd == "Uncrowded"
+             and oi_ratio < 0.8
+             and penalties == 0)
+    return "A+" if aplus else "A"

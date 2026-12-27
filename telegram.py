@@ -1,0 +1,85 @@
+import truststore
+truststore.inject_into_ssl()
+
+import requests, time
+
+def fmt_price(p):
+    if abs(p) >= 10000:
+        return f"{p:.1f}"
+    if abs(p) >= 100:
+        return f"{p:.2f}"
+    if abs(p) >= 1:
+        return f"{p:.4f}"
+    return f"{p:.6f}"
+
+class Telegram:
+    def __init__(self, token, alerts_chat, watch_chat):
+        self.base = f"https://api.telegram.org/bot{token}"
+        self.alerts_chat = alerts_chat
+        self.watch_chat = watch_chat
+        self._stop = False
+
+    def _post(self, method, payload):
+        r = requests.post(f"{self.base}/{method}", json=payload, timeout=15)
+        return r.json()
+
+    def send(self, chat_id, text, reply_markup=None):
+        p = {"chat_id": chat_id, "text": text, "parse_mode": "HTML",
+             "disable_web_page_preview": True}
+        if reply_markup:
+            p["reply_markup"] = reply_markup
+        return self._post("sendMessage", p)
+
+    def send_alert(self, text, signal_id):
+        markup = {"inline_keyboard": [[
+            {"text": "Take", "callback_data": f"take:{signal_id}"},
+            {"text": "Ignore", "callback_data": f"ignore:{signal_id}"},
+        ]]}
+        return self.send(self.alerts_chat, text, markup)
+
+    def send_watch(self, text):
+        return self.send(self.watch_chat, text)
+
+    def poll(self, on_callback):
+        offset = None
+        while not self._stop:
+            p = {"timeout": 30}
+            if offset is not None:
+                p["offset"] = offset
+            try:
+                r = requests.get(f"{self.base}/getUpdates", params=p, timeout=40)
+                for upd in r.json().get("result", []):
+                    offset = upd["update_id"] + 1
+                    if "callback_query" in upd:
+                        on_callback(upd["callback_query"])
+            except Exception:
+                time.sleep(3)
+
+def format_card(sig):
+    arrow = "LONG" if sig.direction == "long" else "SHORT"
+    fp = fmt_price
+    def pct(x):
+        return (x / sig.entry_ref - 1) * 100
+    lines = [
+        f"{arrow} — {sig.symbol}  [Grade: {sig.grade}]",
+        f"Why: {sig.why}",
+        "",
+        f"Entry zone:    {fp(sig.entry_lo)} – {fp(sig.entry_hi)} (current: {fp(sig.entry_ref)})",
+        f"Stop loss:     {fp(sig.stop)} ({pct(sig.stop):+.2f}%)",
+        f"Take Profit 1: {fp(sig.tp1)} ({pct(sig.tp1):+.2f}%)",
+        f"Take Profit 2: {fp(sig.tp2)} ({pct(sig.tp2):+.2f}%)",
+        "",
+        f"Reward/Risk:   {sig.rr:.1f}R | Liquidity: {sig.liquidity_tier} | Crowd: {sig.crowd_state}",
+    ]
+    return "\n".join(lines)
+
+def format_watch_forming(symbol, kind, info):
+    if kind == "coil":
+        return (f"FORMING — {symbol}  [Setup B coil, {info['bars']} bars]\n"
+                f"Pressing 4H ceiling {fmt_price(info['ceiling'])} "
+                f"(floor {fmt_price(info['floor'])}).")
+    if kind == "sweep":
+        return (f"FORMING — {symbol}  [Setup A sweep, no reclaim]\n"
+                f"Swept {fmt_price(info['sweep_low'])} below "
+                f"{fmt_price(info['reclaim_level'])}.")
+    return ""

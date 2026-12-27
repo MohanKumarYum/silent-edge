@@ -1,0 +1,14 @@
+# secrets
+.env
+
+# local environment
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# downloaded market data and local databases (rebuild with: python backtest.py download 12)
+bt_data/
+*.pkl
+*.tmp
+*.db
