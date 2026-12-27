@@ -106,14 +106,29 @@ def run(months=6, symbols=None, offline=False):
         # Timestamp join: only completed daily candles available at this time.
         regime_at[t] = compute_regime(btc4[:i + 1], btc_daily[:n_daily], cfg)
 
-    raw = []
+    # Liquidity pre-check. The liquidity gate rejects any signal whose trailing 24h
+    # turnover is below the floor, so skipping those bars (and coins that never reach
+    # the floor in the window) cannot change the trades; it only saves time.
+    floor_wd = cfg.min_turnover_24h_usd
+    floor_we = floor_wd * cfg.weekend_turnover_mult
+    raw, n_coins, skipped_bars = [], 0, 0
     for sym in syms:
         c1h, c4h = c1h_all.get(sym, []), c4h_all.get(sym, [])
         if len(c1h) < 200 or len(c4h) < 80:
             continue
+        # same elements, same order as _make_snapshot's sum(c1s[-24:]), so the result is identical
+        t24 = lambda i: sum(c.turnover for c in c1h[max(0, i - 23):i + 1])
+        first = next((i for i in range(len(c1h)) if c1h[i].ts + 3_600_000 >= window_start), len(c1h))
+        if all(t24(i) < floor_wd for i in range(max(100, first), len(c1h) - 1)):
+            continue
+        n_coins += 1
         for i in range(100, len(c1h) - 1):
             t = c1h[i].ts + 3_600_000
             if t < window_start:              # warm-up bars: indicators only, no trades
+                continue
+            weekend = datetime.fromtimestamp(t / 1000, tz=timezone.utc).weekday() >= 5
+            if t24(i) < (floor_we if weekend else floor_wd):
+                skipped_bars += 1
                 continue
             p4 = _slice_4h(c4h, t)
             if p4 < 60:
@@ -140,7 +155,8 @@ def run(months=6, symbols=None, offline=False):
                 sig.ts = t
                 raw.append((sym, i, t, d, sig, rs, c1s, reg.label))
 
-    print(f"raw signals: {len(raw)}")
+    print(f"coins liquid enough to scan: {n_coins} of {len(syms)}")
+    print(f"raw signals: {len(raw)} (liquid bars only)")
 
     gated = []
     for sym, i, t, d, sig, rs, c1s, reg_label in raw:
