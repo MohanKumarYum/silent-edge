@@ -7,6 +7,7 @@ from data import Cache, DAY, download
 from engine import (compute_regime, liquidity_gate, crowding_gate,
                     detect_setup_a, detect_setup_b, rs_flag, grade_signal)
 
+WARMUP_DAYS = 70   # BTC daily regime needs ~57 completed days before the first trade
 FEE = 0.00055
 SLIP = 0.0005
 
@@ -25,11 +26,12 @@ def prepare(months=6, symbols=None, offline=False):
         inst_meta = {s: saved.get(s, {}) for s in symbols}
         syms = list(symbols)
     start = cache.now - months * 30 * DAY
+    warm = start - WARMUP_DAYS * DAY      # candles before the window feed indicators only
     c1h, c4h, funding, oi = {}, {}, {}, {}
     for n, sym in enumerate(syms, 1):
         before = cache.fetched_calls
-        c1h[sym] = cache.series(sym, "60", start)
-        c4h[sym] = cache.series(sym, "240", start)
+        c1h[sym] = cache.series(sym, "60", warm)
+        c4h[sym] = cache.series(sym, "240", warm)
         funding[sym] = cache.series(sym, "funding", start - 30 * DAY)
         oi[sym] = cache.series(sym, "oi", start - 7 * DAY)
         if not inst_meta[sym].get("launchTime") and c1h[sym]:
@@ -39,7 +41,7 @@ def prepare(months=6, symbols=None, offline=False):
             print(f"[{n}/{len(syms)}] updated {sym}")
             cache.save_index()
     cache.save_index()
-    return syms, c1h, c4h, funding, oi, inst_meta
+    return syms, c1h, c4h, funding, oi, inst_meta, start
 
 def _slice_4h(c4h, t):
     lo, hi, ans = 0, len(c4h) - 1, -1
@@ -86,7 +88,7 @@ def _make_snapshot(sym, t, c1h_slice, funding_hist, oi_hist, meta):
 
 def run(months=6, symbols=None, offline=False):
     cfg = Config()
-    syms, c1h_all, c4h_all, funding_all, oi_all, inst_meta = prepare(months, symbols, offline)
+    syms, c1h_all, c4h_all, funding_all, oi_all, inst_meta, window_start = prepare(months, symbols, offline)
     if "BTCUSDT" not in c4h_all:
         print("no BTCUSDT data"); return
     btc4 = c4h_all["BTCUSDT"]
@@ -111,6 +113,8 @@ def run(months=6, symbols=None, offline=False):
             continue
         for i in range(100, len(c1h) - 1):
             t = c1h[i].ts + 3_600_000
+            if t < window_start:              # warm-up bars: indicators only, no trades
+                continue
             p4 = _slice_4h(c4h, t)
             if p4 < 60:
                 continue
