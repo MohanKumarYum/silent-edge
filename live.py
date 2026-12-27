@@ -4,6 +4,7 @@ from config import Config
 from models import Snapshot
 from bybit import BybitClient
 from db import DB
+from data import is_crypto_usdt_perp
 from telegram import Telegram, format_card, format_watch_forming
 from engine import (compute_regime, liquidity_gate, crowding_gate,
                     detect_setup_a, detect_setup_b, detect_forming_coil,
@@ -95,9 +96,7 @@ class Scanner:
             m = inst_meta.get(sym)
             if not m:
                 continue
-            if m.get("quoteCoin") != "USDT" or m.get("status") != "Trading":
-                continue
-            if m.get("contractType") != "LinearPerpetual":
+            if not is_crypto_usdt_perp(m):
                 continue
             fi = int(m.get("fundingInterval", 480))
             try:

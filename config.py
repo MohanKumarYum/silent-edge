@@ -50,6 +50,8 @@ class Config:
     tp1_r: float = 1.2
     tp2_r: float = 2.5
     min_rr: float = 2.0
+    min_blended_rr: float = 1.5
+    max_stop_pct: float = 0.06
     aplus_rr: float = 3.0
 
     cooldown_hours: int = 6

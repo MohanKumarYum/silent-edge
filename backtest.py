@@ -1,4 +1,5 @@
 import time
+from bisect import bisect_right
 from datetime import datetime, timezone
 from config import Config
 from models import Snapshot
@@ -50,6 +51,24 @@ def _slice_4h(c4h, t):
             hi = mid - 1
     return ans
 
+def _daily_from_hourly(candles):
+    """Aggregate closed hourly candles into UTC daily OHLCV candles."""
+    from models import Candle
+    days = {}
+    for c in candles:
+        day_ts = (c.ts // DAY) * DAY
+        if day_ts not in days:
+            days[day_ts] = [c.open, c.high, c.low, c.close, c.volume, c.turnover]
+        else:
+            row = days[day_ts]
+            row[1] = max(row[1], c.high)
+            row[2] = min(row[2], c.low)
+            row[3] = c.close
+            row[4] += c.volume
+            row[5] += c.turnover
+    return [Candle(ts, *days[ts]) for ts in sorted(days)]
+
+
 def _make_snapshot(sym, t, c1h_slice, funding_hist, oi_hist, meta):
     fi = int(meta.get("fundingInterval", 480))
     turnover24h = sum(c.turnover for c in c1h_slice[-24:])
@@ -74,10 +93,16 @@ def run(months=6, symbols=None, offline=False):
     btc1 = c1h_all["BTCUSDT"]
 
     regime_at = {}
+    btc_daily = _daily_from_hourly(btc1)
+    daily_closes = [c.ts + DAY for c in btc_daily]
+    min_daily = max(60, cfg.btc_ema_period + cfg.btc_slope_bars + 1)
     for i in range(60, len(btc4)):
         t = btc4[i].ts + 14_400_000
-        daily_slice = btc1[:max(60, i * 6 + 6)]
-        regime_at[t] = compute_regime(btc4[:i + 1], daily_slice, cfg)
+        n_daily = bisect_right(daily_closes, t)
+        if n_daily < min_daily:
+            continue
+        # Timestamp join: only completed daily candles available at this time.
+        regime_at[t] = compute_regime(btc4[:i + 1], btc_daily[:n_daily], cfg)
 
     raw = []
     for sym in syms:

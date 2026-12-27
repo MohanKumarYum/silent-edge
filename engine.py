@@ -118,9 +118,8 @@ def crowding_gate(direction, funding_hist_8h, oi_hist, cfg):
     sustained_low = (len(last3) == cfg.funding_block_settlements
                      and all(r <= -cfg.funding_block_8h for r in last3))
     z = zscore(rates) if len(rates) >= 30 else 0.0
-    oi_change = 0.0
-    if len(oi_hist) >= 5 and oi_hist[-5][1] > 0:
-        oi_change = oi_hist[-1][1] / oi_hist[-5][1] - 1.0
+    # Use the same elapsed-time window live and in cached/backtest data.
+    oi_change = oi_change_24h(oi_hist)
 
     penalties = 0
     blocked = False
@@ -155,6 +154,40 @@ def crowding_gate(direction, funding_hist_8h, oi_hist, cfg):
     return CrowdResult(not blocked, state, penalties,
                        {"funding_8h": current, "z": z, "oi_change": oi_change,
                         "sustained_high": sustained_high, "sustained_low": sustained_low})
+
+def oi_change_24h(oi_hist):
+    """Return OI percentage change versus the latest observation >=24h earlier."""
+    rows = sorted((int(ts), float(v)) for ts, v in oi_hist if float(v) > 0)
+    if len(rows) < 2:
+        return 0.0
+    latest_ts, latest_value = rows[-1]
+    cutoff = latest_ts - 24 * 60 * 60 * 1000
+    baseline = next(((ts, value) for ts, value in reversed(rows) if ts <= cutoff), None)
+    if baseline is None or baseline[1] <= 0:
+        return 0.0
+    return latest_value / baseline[1] - 1.0
+
+
+def _targets_and_validate(entry, stop, tp1_levels, tp2_levels, cfg):
+    """Build conservative long-oriented targets shared by both setup types."""
+    risk = entry - stop
+    if risk <= 0 or risk / entry > getattr(cfg, "max_stop_pct", 0.06):
+        return None
+    # Nearby resistance (<1R) is not a usable TP1. Fall back to configured TP1.
+    valid_tp1 = sorted(p for p in tp1_levels if p >= entry + risk)
+    tp1_default = entry + cfg.tp1_r * risk
+    tp1 = min(tp1_default, valid_tp1[0]) if valid_tp1 else tp1_default
+    # An obstacle between 1R and configured TP2 is treated conservatively.
+    valid_tp2 = sorted(p for p in tp2_levels if p >= entry + risk)
+    tp2_default = entry + cfg.tp2_r * risk
+    tp2 = min(tp2_default, valid_tp2[0]) if valid_tp2 else tp2_default
+    r1, r2 = (tp1 - entry) / risk, (tp2 - entry) / risk
+    blended_r = 0.5 * r1 + 0.5 * r2
+    if (tp2 <= tp1 or r2 < cfg.min_rr
+            or blended_r < getattr(cfg, "min_blended_rr", 1.5)):
+        return None
+    return tp1, tp2, r2
+
 
 def _detect_setup_a_long(c1h, c4h, cfg):
     if len(c1h) < 30 or len(c4h) < 60:
@@ -226,18 +259,13 @@ def _detect_setup_a_long(c1h, c4h, cfg):
     if risk <= 0:
         return None
 
-    tp1_cands = [c.high for c in c4h[-40:] if c.high > entry]
-    tp1 = entry + cfg.tp1_r * risk
-    if tp1_cands:
-        tp1 = min(tp1, min(tp1_cands))
-    tp2_cands = [c.high for c in c4h[-60:] if c.high > entry + risk]
-    tp2 = entry + cfg.tp2_r * risk
-    if tp2_cands:
-        tp2 = min(tp2, max(tp2_cands))
-
-    rr = (tp2 - entry) / risk
-    if rr < cfg.min_rr:
+    targets = _targets_and_validate(
+        entry, stop,
+        [c.high for c in c4h[-40:]],
+        [c.high for c in c4h[-60:]], cfg)
+    if targets is None:
         return None
+    tp1, tp2, rr = targets
 
     half = min(0.15 * atr1, 0.002 * entry)
     why = (f"4H uptrend intact; swept {sweep_low:.4g} and reclaimed on "
@@ -322,18 +350,13 @@ def _detect_setup_b_long(c1h, c4h, cfg):
     if risk <= 0:
         return None
 
-    tp1_cands = [c.high for c in c4h[-40:] if c.high > entry]
-    tp1 = entry + cfg.tp1_r * risk
-    if tp1_cands:
-        tp1 = min(tp1, min(tp1_cands))
-    tp2_cands = [c.high for c in c4h[-60:] if c.high > entry + risk]
-    tp2 = entry + cfg.tp2_r * risk
-    if tp2_cands:
-        tp2 = min(tp2, max(tp2_cands))
-
-    rr = (tp2 - entry) / risk
-    if rr < cfg.min_rr:
+    targets = _targets_and_validate(
+        entry, stop,
+        [c.high for c in c4h[-40:]],
+        [c.high for c in c4h[-60:]], cfg)
+    if targets is None:
         return None
+    tp1, tp2, rr = targets
 
     half = min(0.15 * atr1, 0.002 * entry)
     why = (f"Tight {coil_len}-bar 4H coil pressing {ceiling:.4g}; "
@@ -397,8 +420,9 @@ def grade_signal(sig, cfg, rs, crowd, penalties, oi_ratio):
         return None
     if penalties > 2:
         return None
+    expected_rs = "RS" if sig.direction == "long" else "RW"
     aplus = (sig.rr >= cfg.aplus_rr
-             and rs in ("RS", "RW")
+             and rs == expected_rs
              and crowd == "Uncrowded"
              and oi_ratio < 0.8
              and penalties == 0)
