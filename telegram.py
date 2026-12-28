@@ -2,8 +2,18 @@ import truststore
 truststore.inject_into_ssl()
 
 import requests, time
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
-def fmt_price(p):
+def fmt_price(p, tick_size=None):
+    if tick_size:
+        try:
+            tick = Decimal(str(tick_size)).normalize()
+            if tick.is_finite() and tick > 0:
+                units = (Decimal(str(p)) / tick).to_integral_value(rounding=ROUND_HALF_UP)
+                return format(units * tick, "f")
+        except InvalidOperation:
+            pass
+
     if abs(p) >= 10000:
         return f"{p:.1f}"
     if abs(p) >= 100:
@@ -20,8 +30,16 @@ class Telegram:
         self._stop = False
 
     def _post(self, method, payload):
-        r = requests.post(f"{self.base}/{method}", json=payload, timeout=15)
-        return r.json()
+        try:
+            r = requests.post(f"{self.base}/{method}", json=payload, timeout=15)
+            r.raise_for_status()
+            body = r.json()
+        except (requests.RequestException, ValueError):
+            # Request exceptions can include the URL containing the bot token.
+            raise RuntimeError(f"Telegram {method} request failed") from None
+        if not isinstance(body, dict) or body.get("ok") is not True:
+            raise RuntimeError(f"Telegram {method} rejected the request")
+        return body
 
     def send(self, chat_id, text, reply_markup=None):
         p = {"chat_id": chat_id, "text": text, "parse_mode": "HTML",
@@ -55,16 +73,18 @@ class Telegram:
             except Exception:
                 time.sleep(3)
 
-def format_card(sig):
+def format_card(sig, current=None, tick_size=None):
     arrow = "LONG" if sig.direction == "long" else "SHORT"
-    fp = fmt_price
+    def fp(value):
+        return fmt_price(value, tick_size)
+    quote = f" (current: {fp(current)})" if current is not None else ""
     def pct(x):
         return (x / sig.entry_ref - 1) * 100
     lines = [
         f"{arrow} — {sig.symbol}  [Grade: {sig.grade}]",
         f"Why: {sig.why}",
         "",
-        f"Entry zone:    {fp(sig.entry_lo)} – {fp(sig.entry_hi)} (current: {fp(sig.entry_ref)})",
+        f"Entry zone:    {fp(sig.entry_lo)} – {fp(sig.entry_hi)}{quote}",
         f"Stop loss:     {fp(sig.stop)} ({pct(sig.stop):+.2f}%)",
         f"Take Profit 1: {fp(sig.tp1)} ({pct(sig.tp1):+.2f}%)",
         f"Take Profit 2: {fp(sig.tp2)} ({pct(sig.tp2):+.2f}%)",

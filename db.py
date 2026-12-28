@@ -57,9 +57,23 @@ class DB:
         return cur.lastrowid
 
     def log_decision(self, signal_id, action, price):
-        self.c.execute("INSERT INTO decisions (signal_id,action,ts,price) VALUES (?,?,?,?)",
-                       (signal_id, action, int(time.time() * 1000), price))
-        self.c.commit()
+        """First Take/Ignore wins, including across restarts and repeated callbacks."""
+        if action not in ("take", "ignore"):
+            return False
+        signal = self.c.execute(
+            "SELECT snapshot FROM signals WHERE id=? AND alert_sent=1", (signal_id,)
+        ).fetchone()
+        if not signal:
+            return False
+        # Prefer the full precision quote saved at alert time. Older cards lack it.
+        price = json.loads(signal["snapshot"] or "{}").get("last", price)
+        with self.c:
+            cur = self.c.execute(
+                """INSERT INTO decisions (signal_id,action,ts,price)
+                   SELECT ?,?,?,? WHERE NOT EXISTS
+                   (SELECT 1 FROM decisions WHERE signal_id=?)""",
+                (signal_id, action, int(time.time() * 1000), price, signal_id))
+        return cur.rowcount == 1
 
     def log_gate(self, ts, symbol, gate, passed, value, detail):
         self.c.execute(

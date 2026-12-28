@@ -228,7 +228,7 @@ def _targets_and_validate(entry, stop, tp1_levels, tp2_levels, cfg, trace=None):
     return tp1, tp2, r2
 
 
-def _detect_setup_a_long(c1h, c4h, cfg, trace=None):
+def _detect_setup_a_long(c1h, c4h, cfg, trace=None, *, mirrored=False):
     if len(c1h) < 30 or len(c4h) < 60:
         _reject(trace, "history_1h" if len(c1h) < 30 else "history_4h",
                 len(c1h) if len(c1h) < 30 else len(c4h), ">=", 30 if len(c1h) < 30 else 60)
@@ -336,8 +336,12 @@ def _detect_setup_a_long(c1h, c4h, cfg, trace=None):
     tp1, tp2, rr = targets
 
     half = min(0.15 * atr1, 0.002 * abs(entry))
-    why = (f"4H uptrend intact; swept {sweep_low:.4g} and reclaimed on "
-           f"{last.volume/vol_med:.1f}x volume.")
+    if mirrored:
+        why = (f"4H downtrend intact. Price reached {-sweep_low:.8g} then closed "
+               f"back below the prior high on {last.volume/vol_med:.1f}x volume.")
+    else:
+        why = (f"4H uptrend intact; swept {sweep_low:.4g} and reclaimed on "
+               f"{last.volume/vol_med:.1f}x volume.")
     return Signal("", "long", "A", "", entry - half, entry + half, entry,
                   stop, tp1, tp2, rr, "", "", "", "", why, 0, atr4, atr1)
 
@@ -345,14 +349,14 @@ def detect_setup_a(symbol, c1h, c4h, cfg, direction, trace=None):
     if direction == "long":
         s = _detect_setup_a_long(c1h, c4h, cfg, trace)
     else:
-        s = _detect_setup_a_long(flip(c1h), flip(c4h), cfg, trace)
+        s = _detect_setup_a_long(flip(c1h), flip(c4h), cfg, trace, mirrored=True)
         if s:
             flip_signal(s)
     if s:
         s.symbol = symbol
     return s
 
-def _detect_setup_b_long(c1h, c4h, cfg, trace=None):
+def _detect_setup_b_long(c1h, c4h, cfg, trace=None, *, mirrored=False):
     if len(c4h) < 60 or len(c1h) < 30:
         _reject(trace, "history_4h" if len(c4h) < 60 else "history_1h",
                 len(c4h) if len(c4h) < 60 else len(c1h), ">=", 60 if len(c4h) < 60 else 30)
@@ -445,8 +449,12 @@ def _detect_setup_b_long(c1h, c4h, cfg, trace=None):
     tp1, tp2, rr = targets
 
     half = min(0.15 * atr1, 0.002 * abs(entry))
-    why = (f"Tight {coil_len}-bar 4H coil pressing {ceiling:.4g}; "
-           f"broke out on {last.volume/vol_med:.1f}x volume.")
+    if mirrored:
+        why = (f"After {coil_len} four-hour candles in a tight range, price closed "
+               f"below {-ceiling:.8g} on {last.volume/vol_med:.1f}x volume.")
+    else:
+        why = (f"Tight {coil_len}-bar 4H coil pressing {ceiling:.4g}; "
+               f"broke out on {last.volume/vol_med:.1f}x volume.")
     return Signal("", "long", "B", "", entry - half, entry + half, entry,
                   stop, tp1, tp2, rr, "", "", "", "", why, 0, atr4, atr1)
 
@@ -454,7 +462,7 @@ def detect_setup_b(symbol, c1h, c4h, cfg, direction, trace=None):
     if direction == "long":
         s = _detect_setup_b_long(c1h, c4h, cfg, trace)
     else:
-        s = _detect_setup_b_long(flip(c1h), flip(c4h), cfg, trace)
+        s = _detect_setup_b_long(flip(c1h), flip(c4h), cfg, trace, mirrored=True)
         if s:
             flip_signal(s)
     if s:

@@ -1,4 +1,4 @@
-import os, time, threading
+import os, re, time, threading
 from datetime import datetime, timezone
 from config import Config
 from models import Snapshot
@@ -78,7 +78,7 @@ class Scanner:
 
     def _db_log_decision(self, sid, action, price):
         with self.db_lock:
-            self.db.log_decision(sid, action, price)
+            return self.db.log_decision(sid, action, price)
 
     def scan_once(self):
         cfg = self.cfg
@@ -196,13 +196,17 @@ class Scanner:
                                           sig.entry_ref, sig.atr4, now):
                     continue
 
-                sid = self._db_insert_signal(sig, sig.gates, {"btc": regime.label})
+                snapshot = {"btc": regime.label, "last": snap.last}
+                sid = self._db_insert_signal(sig, sig.gates, snapshot)
                 self._db_set_cooldown(sym, direction, sig.setup, sig.entry_ref)
                 try:
-                    self.tg.send_alert(format_card(sig), sid)
+                    tick = (inst_meta[sym].get("priceFilter") or {}).get("tickSize")
+                    card = format_card(sig, current=snap.last, tick_size=tick)
+                    self.tg.send_alert(card, sid)
                     self._db_mark_alert_sent(sid)
                 except Exception as e:
                     print(f"[telegram error for {sym}] {e}")
+                    continue
                 print(f"[ALERT] {sym} {direction} {sig.setup} {grade} RR={sig.rr:.2f}")
 
         # Cap watchlist buffer so it cannot grow unbounded under extreme conditions
@@ -233,20 +237,27 @@ class Scanner:
         return True
 
     def on_callback(self, cb):
-        data = cb.get("data", "")
-        if ":" not in data:
+        message = cb.get("message") or {}
+        chat = message.get("chat") or {}
+        if str(chat.get("id")) != str(self.tg.alerts_chat):
             return
-        action, sid = data.split(":", 1)
-        sid = int(sid)
-        price = 0.0
+        data = cb.get("data")
+        if not isinstance(data, str) or not cb.get("id"):
+            return
+        match = re.fullmatch(r"(take|ignore):([1-9][0-9]{0,18})", data)
+        if not match:
+            return
+        action, sid = match[1], int(match[2])
+        if sid > 2**63 - 1:
+            return
+        # Compatibility with cards issued before the ticker was stored.
         try:
-            txt = cb.get("message", {}).get("text", "")
-            price = float(txt.split("current: ")[1].split(")")[0])
-        except Exception:
-            pass
-        self._db_log_decision(sid, action, price)
-        self.tg._post("answerCallbackQuery",
-                      {"callback_query_id": cb["id"], "text": f"logged {action}"})
+            price = float(message.get("text", "").split("current: ")[1].split(")")[0])
+        except (IndexError, ValueError):
+            price = None
+        logged = self._db_log_decision(sid, action, price)
+        text = f"Logged {action}" if logged else "Already recorded or unavailable"
+        self.tg._post("answerCallbackQuery", {"callback_query_id": cb["id"], "text": text})
 
     def run(self):
         while True:

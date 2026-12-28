@@ -117,8 +117,10 @@ Decisions taken: longs off (`trade_longs = False`), reclaim close top 70%. Setup
    *Guardrail.* Change at most one rule at a time, decide on PERIOD 1, confirm once on
    PERIOD 2, and keep only what holds in both. A rule that only helps one period is noise.
 3. **Long analysis complete for Period 1.** See findings below. Discuss before any experiment.
-4. **Gate tests on real data.** Liquidity, crowding and regime gates have only been checked by reading; add tests with recorded real snapshots.
-5. **Live plumbing.** Fixed: `live.py` now loads `.env` and accepts `TELEGRAM_*` or `TG_*` names (`test_telegram_settings_accept_both_names`). Still open: no live callback invokes mark_stop. The backtest applies post-loss cooldown automatically.
+4. **Recorded gate examples added.** `python test_gate_snapshots.py` runs
+   liquidity, funding/OI and BTC regime checks with embedded cache samples.
+   These cover representative cases, not all branches or live ticker parity.
+5. **Live plumbing.** Alert and callback fixes below. Fixed: `live.py` now loads `.env` and accepts `TELEGRAM_*` or `TG_*` names (`test_telegram_settings_accept_both_names`). Still open: no live callback invokes mark_stop. The backtest applies post-loss cooldown automatically.
 6. **Paper trading.** Paper alerts started Dec 2026 (`caffeinate -i python live.py`); every alert is stored in `silent-edge.db`. Run live alerts with no money for 2-4 weeks and compare every alert with what the backtest says for the same bars. Then trade the smallest size first.
 
 ## Original design spec vs the code
@@ -161,11 +163,11 @@ A rejects large late impulses and uses a 12-hour reference. B coils on 4H bars
 and enters around the breakout close. No macro calendar or book snapshots.
 The 30-day listing rule has a high-turnover/low-OI exception.
 
-Deferred pending discussion: A+ requires 3R despite 2.5R cap, short why text
-retains flipped long wording/prices, current price is the trigger close, Telegram
-success and callback chat/duplicates aren't validated, watch path requires longs.
+At review time the short explanation, ticker, Telegram response and callback
+checks were incorrect. See fixes below. Still deferred: A+ requires 3R despite
+the 2.5R cap, and the forming-watch path requires longs.
 No live caller of DB.mark_stop exists. Replay bypasses cooldowns and uses 4H OI.
-No live changes or strategy edits. Owner chose funnel first.
+Owner chose funnel first, then offline strategy experiments and alert fixes.
 
 ## Period 1 diagnostic findings (28 Dec 2026)
 
@@ -327,3 +329,40 @@ others lacked follow-through, 62 more failed the rechecked risk limits.
 returned -40.35R over 185 trades, -0.22R each with 40.0% wins. Fewer fills
 explain the smaller total loss. No P2 run. Longs remain off. The local
 research script is saved under ignored bt_trace/long_confirmation.py.
+
+## Alert correctness and recorded gate tests (28 Dec 2026)
+
+Before editing production code, the 12 offline alert tests had 7 failures and
+4 errors. The remaining test covers compatibility with older cards. All 12
+pass after the fixes. `python test_alerts.py` uses a mocked Telegram client
+or mocked requests and an in-memory database.
+
+- Both short explanations now show positive prices and describe the correct
+  direction. Mirrored detector calculations, price levels and grades are unchanged.
+- The current price is the last ticker in the scan. Price fields use the
+  exchange tick when available. Percentages remain relative to the trigger
+  close. Decision price is the stored quote at scan time, not a fill price
+  or a new quote when the button is pressed.
+- Telegram HTTP errors and unsuccessful API responses no longer mark alerts
+  as sent. Request errors are sanitised to avoid logging bot URLs. Cooldown
+  is still set at signal time. An unsent alert does not auto-retry.
+- Only Take/Ignore callbacks in the configured alert chat can log decisions.
+  First valid decision wins for each sent signal. No schema migration.
+  Chat validation is per chat, not per member of a group.
+- `test_gate_snapshots.py` uses recorded BTC closes and three actual turnover/OI
+  examples from 10 March 2025, plus 1000BTTUSDT funding and OI from June.
+  The BTC fixture is a 60-bar example, not the full production history.
+
+Existing scanner left running on the old code. Changes apply on its next
+normal launch. The tests do not contact Telegram, modify the live database,
+or exercise real network delivery.
+
+Post-fix verification: OFFLINE=1 bash run_tests.sh passed (connectivity
+skipped, two-coin smoke completed with no fills). Lookahead 9/8/22 matches
+at the three cutoffs. Mirror output exactly matches 3aaf10a including all
+10 known differences. 60-coin 60-day replay 13/13. The unmodified split
+settings reproduced identical printed output and all 280 baseline records
+(symbol, signal timestamp, direction, setup, exit timestamp, net R).
+P1 177 shorts +0.13R mean, P2 103 +0.06R. Five-minute replay covered
+18 of 66 trades in the nine-month run, +9.11R on both resolutions with
+no ambiguous bars or changes above 0.05R.
