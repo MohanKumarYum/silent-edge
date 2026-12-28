@@ -119,9 +119,9 @@ class Scanner:
         snaps = snaps[:cfg.universe_cap]
 
         btc4 = self._cached_closed("btc4h", 14_400_000,
-                                   lambda: self.client.klines("BTCUSDT", 240, 200))
+                                   lambda: self.client.klines("BTCUSDT", 240, cfg.live_4h_bars))
         btc1 = self._cached_closed("btc1d", 86_400_000,
-                                   lambda: self.client.klines("BTCUSDT", "D", 200))
+                                   lambda: self.client.klines("BTCUSDT", "D", cfg.live_1d_bars))
         if len(btc4) < 60 or len(btc1) < 60:
             return
         regime = compute_regime(btc4, btc1, cfg)
@@ -136,9 +136,9 @@ class Scanner:
         for snap, liq in survivors:
             sym = snap.symbol
             c1h = self._cached_closed(f"1h:{sym}", 3_600_000,
-                                      lambda: self.client.klines(sym, 60, 100))
+                                      lambda: self.client.klines(sym, 60, cfg.live_1h_bars))
             c4h = self._cached_closed(f"4h:{sym}", 14_400_000,
-                                      lambda: self.client.klines(sym, 240, 200))
+                                      lambda: self.client.klines(sym, 240, cfg.live_4h_bars))
             fh = self._cached(f"fh:{sym}", 15 * 60 * 1000,
                               lambda: self.client.funding_history(sym, 200))
             oi = self._cached(f"oi:{sym}", 15 * 60 * 1000,

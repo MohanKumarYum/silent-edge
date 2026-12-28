@@ -8,6 +8,13 @@ class Config:
     trade_longs: bool = False
     trade_shorts: bool = True
 
+    # Candles the live scanner requests per series (the newest is still forming, so one
+    # fewer is closed). The backtest uses the same windows so indicators such as ATR and
+    # EMA, which depend on where the window starts, match live exactly.
+    live_1h_bars: int = 100
+    live_4h_bars: int = 200
+    live_1d_bars: int = 200
+
     min_turnover_24h_usd: float = 15_000_000
     weekend_turnover_mult: float = 1.5
     max_oi_to_turnover: float = 1.2

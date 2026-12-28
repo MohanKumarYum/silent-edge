@@ -7,7 +7,8 @@ from data import Cache, DAY, HOUR, download
 from engine import (compute_regime, liquidity_gate, crowding_gate,
                     detect_setup_a, detect_setup_b, rs_flag, grade_signal)
 
-WARMUP_DAYS = 70   # BTC daily regime needs ~57 completed days before the first trade
+WARMUP_DAYS = 70
+BTC_DAILY_DAYS = 210  # hourly history behind BTC's daily regime candles   # BTC daily regime needs ~57 completed days before the first trade
 FEE = 0.00055
 SLIP = 0.0005
 
@@ -36,7 +37,8 @@ def prepare(months=6, symbols=None, offline=False, start_ms=None):
     c1h, c4h, funding, oi = {}, {}, {}, {}
     for n, sym in enumerate(syms, 1):
         before = cache.fetched_calls
-        c1h[sym] = cache.series(sym, "60", warm)
+        # BTC needs ~200 days of hourly bars to build the 200 daily candles live uses
+        c1h[sym] = cache.series(sym, "60", start - BTC_DAILY_DAYS * DAY if sym == "BTCUSDT" else warm)
         c4h[sym] = cache.series(sym, "240", warm)
         funding[sym] = cache.series(sym, "funding", start - 30 * DAY)
         oi[sym] = cache.series(sym, "oi", start - 7 * DAY)
@@ -59,10 +61,11 @@ def _slice_4h(c4h, t):
             hi = mid - 1
     return ans
 
-def btc_upto(btc4, t):
-    """Closed BTC 4H bars up to time t (matched by time, not by the coin's bar index)."""
+def btc_upto(btc4, t, n=199):
+    """The last n closed BTC 4H bars up to time t (matched by time, not by the coin's
+    bar index). n=199 matches live: it requests 200 bars and the newest is still forming."""
     pb = _slice_4h(btc4, t)
-    return btc4[max(0, pb - 200):pb + 1]
+    return btc4[max(0, pb - n + 1):pb + 1]
 
 def _daily_from_hourly(candles):
     """Aggregate closed hourly candles into UTC daily OHLCV candles."""
@@ -105,33 +108,46 @@ def run(months=6, symbols=None, offline=False, start_ms=None, end_ms=None, cfg=N
     cfg = cfg or Config()
     if data is None:
         data = prepare(months, symbols, offline, start_ms)
-    syms, c1h_all, c4h_all, funding_all, oi_all, inst_meta, window_start = data
-    if start_ms is not None:
-        window_start = start_ms
+    window_start = start_ms if start_ms is not None else data[6]
     window_end = end_ms if end_ms is not None else float("inf")
-    if "BTCUSDT" not in c4h_all:
+    if "BTCUSDT" not in data[2]:
         print("no BTCUSDT data"); return
+    gated, stats = scan_signals(data, cfg, window_start, window_end)
+    print(f"coins liquid enough to scan: {stats['coins']} of {stats['symbols']}")
+    print(f"raw signals: {stats['raw']} (liquid bars only)")
+    print(f"after gates: {len(gated)}")
+    trades = apply_cooldown_and_simulate(gated, data[1], data[3], cfg)
+    print(f"after cooldown: {len(trades)} trades")
+    report(trades)
+    return trades
+
+
+def scan_signals(data, cfg, window_start, window_end):
+    """Every signal that passes setup detection and all gates between window_start and
+    window_end, before cooldown. Uses only data available at each bar's close; the
+    look-ahead audit (audit_lookahead.py) checks this by rerunning on truncated data."""
+    syms, c1h_all, c4h_all, funding_all, oi_all, inst_meta, _ = data
+    n1, n4, nd = cfg.live_1h_bars - 1, cfg.live_4h_bars - 1, cfg.live_1d_bars - 1   # closed bars live sees
     btc4 = c4h_all["BTCUSDT"]
     btc1 = c1h_all["BTCUSDT"]
 
     regime_at = {}
     btc_daily = _daily_from_hourly(btc1)
     daily_closes = [c.ts + DAY for c in btc_daily]
-    min_daily = max(60, cfg.btc_ema_period + cfg.btc_slope_bars + 1)
-    for i in range(60, len(btc4)):
+    for i in range(59, len(btc4)):
         t = btc4[i].ts + 14_400_000
-        n_daily = bisect_right(daily_closes, t)
-        if n_daily < min_daily:
+        n_daily = bisect_right(daily_closes, t)   # only completed daily candles
+        if n_daily < 60:                          # live skips the scan with < 60 of either
             continue
-        # Timestamp join: only completed daily candles available at this time.
-        regime_at[t] = compute_regime(btc4[:i + 1], btc_daily[:n_daily], cfg)
+        regime_at[t] = compute_regime(btc4[max(0, i - n4 + 1):i + 1],
+                                      btc_daily[max(0, n_daily - nd):n_daily], cfg)
 
     # Liquidity pre-check. The liquidity gate rejects any signal whose trailing 24h
     # turnover is below the floor, so skipping those bars (and coins that never reach
     # the floor in the window) cannot change the trades; it only saves time.
     floor_wd = cfg.min_turnover_24h_usd
     floor_we = floor_wd * cfg.weekend_turnover_mult
-    raw, n_coins, skipped_bars = [], 0, 0
+    raw, n_coins = [], 0
     for sym in syms:
         c1h, c4h = c1h_all.get(sym, []), c4h_all.get(sym, [])
         if len(c1h) < 200 or len(c4h) < 80:
@@ -140,10 +156,10 @@ def run(months=6, symbols=None, offline=False, start_ms=None, end_ms=None, cfg=N
         t24 = lambda i: sum(c.turnover for c in c1h[max(0, i - 23):i + 1])
         first = next((i for i in range(len(c1h)) if c1h[i].ts + 3_600_000 >= window_start), len(c1h))
         last = next((i for i in range(len(c1h) - 1, -1, -1) if c1h[i].ts + 3_600_000 <= window_end), -1)
-        if all(t24(i) < floor_wd for i in range(max(100, first), min(len(c1h) - 1, last + 1))):
+        if all(t24(i) < floor_wd for i in range(max(100, first), min(len(c1h), last + 1))):
             continue
         n_coins += 1
-        for i in range(100, len(c1h) - 1):
+        for i in range(100, len(c1h)):
             t = c1h[i].ts + 3_600_000
             if t < window_start:              # warm-up bars: indicators only, no trades
                 continue
@@ -151,7 +167,6 @@ def run(months=6, symbols=None, offline=False, start_ms=None, end_ms=None, cfg=N
                 break
             weekend = datetime.fromtimestamp(t / 1000, tz=timezone.utc).weekday() >= 5
             if t24(i) < (floor_we if weekend else floor_wd):
-                skipped_bars += 1
                 continue
             p4 = _slice_4h(c4h, t)
             if p4 < 60:
@@ -159,9 +174,9 @@ def run(months=6, symbols=None, offline=False, start_ms=None, end_ms=None, cfg=N
             reg = regime_at.get(c4h[p4].ts + 14_400_000)
             if not reg:
                 continue
-            c4s = c4h[max(0, p4 - 200):p4 + 1]
-            c1s = c1h[max(0, i - 100):i + 1]
-            rs = rs_flag(c4s, btc_upto(btc4, t), 6, cfg.rs_threshold)
+            c4s = c4h[max(0, p4 - n4 + 1):p4 + 1]
+            c1s = c1h[max(0, i - n1 + 1):i + 1]
+            rs = rs_flag(c4s, btc_upto(btc4, t, n4), 6, cfg.rs_threshold)
             for d in ("long", "short"):
                 if not (cfg.trade_longs if d == "long" else cfg.trade_shorts):
                     continue
@@ -179,9 +194,6 @@ def run(months=6, symbols=None, offline=False, start_ms=None, end_ms=None, cfg=N
                     continue
                 sig.ts = t
                 raw.append((sym, i, t, d, sig, rs, c1s, reg.label))
-
-    print(f"coins liquid enough to scan: {n_coins} of {len(syms)}")
-    print(f"raw signals: {len(raw)} (liquid bars only)")
 
     gated = []
     for sym, i, t, d, sig, rs, c1s, reg_label in raw:
@@ -205,12 +217,7 @@ def run(months=6, symbols=None, offline=False, start_ms=None, end_ms=None, cfg=N
         sig.btc_regime = reg_label
         sig.rs_flag = rs
         gated.append((sym, i, sig))
-
-    print(f"after gates: {len(gated)}")
-    trades = apply_cooldown_and_simulate(gated, c1h_all, funding_all, cfg)
-    print(f"after cooldown: {len(trades)} trades")
-    report(trades)
-    return trades
+    return gated, {"coins": n_coins, "symbols": len(syms), "raw": len(raw)}
 
 def apply_cooldown_and_simulate(gated, c1h_all, funding_all, cfg):
     """Simulate signals in time order with the live scanner's cooldown rules.
@@ -298,10 +305,36 @@ def simulate(c1h, entry_idx, sig, funding=(), max_bars=72, bar_ms=HOUR):
             "tp1_hit": tp1_hit, "be": tp1_hit, "stopped": stopped,
             "entry_ts": eb.ts, "exit_ts": t1, "signal": sig}
 
+def risk_stats(trades):
+    """Worst peak-to-trough drop in cumulative R (by exit time), longest run of losing
+    trades (by entry time) and the most trades open at the same time."""
+    eq = peak = dd = 0.0
+    for t in sorted(trades, key=lambda t: t["exit_ts"]):
+        eq += t["r"]
+        peak = max(peak, eq)
+        dd = max(dd, peak - eq)
+    streak = worst = 0
+    for t in sorted(trades, key=lambda t: t["entry_ts"]):
+        streak = streak + 1 if t["r"] < 0 else 0
+        worst = max(worst, streak)
+    events = sorted([(t["entry_ts"], 1) for t in trades] + [(t["exit_ts"], -1) for t in trades],
+                    key=lambda e: (e[0], e[1]))       # exits before entries at the same time
+    open_now = most = 0
+    for _, step in events:
+        open_now += step
+        most = max(most, open_now)
+    return {"max_drawdown_r": dd, "max_losing_streak": worst, "max_open": most}
+
+
 def report(trades):
     if not trades:
         print("no trades"); return
     n = len(trades)
+    if "exit_ts" in trades[0]:
+        rs = risk_stats(trades)
+        print(f"risk: max drawdown={rs['max_drawdown_r']:.1f}R "
+              f"longest losing streak={rs['max_losing_streak']} "
+              f"most trades open at once={rs['max_open']}")
     wins = [t for t in trades if t["r"] > 0]
     if "fees_r" in trades[0]:
         print(f"costs per trade: gross={sum(t['r_gross'] for t in trades)/n:+.2f}R "

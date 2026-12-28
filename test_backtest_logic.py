@@ -2,7 +2,7 @@
 from models import Candle, Signal
 from config import Config
 from engine import detect_setup_a
-from backtest import _slice_4h, btc_upto, simulate, apply_cooldown_and_simulate, FEE
+from backtest import _slice_4h, btc_upto, simulate, apply_cooldown_and_simulate, risk_stats, FEE
 from data import HOUR
 from test_setup_synthetic import make_4h_uptrend, make_4h_pullback
 
@@ -81,6 +81,14 @@ def test_direction_switches_and_bool_settings():
     assert _parse_cfg(["trade_longs=False"]).trade_longs is False
 
 
+def test_risk_stats():
+    H = HOUR
+    tr = [{"r": 1.0, "entry_ts": 0, "exit_ts": 5 * H}, {"r": -1.0, "entry_ts": 1 * H, "exit_ts": 6 * H},
+          {"r": -1.0, "entry_ts": 2 * H, "exit_ts": 7 * H}, {"r": 2.0, "entry_ts": 8 * H, "exit_ts": 9 * H}]
+    rs = risk_stats(tr)
+    assert rs == {"max_drawdown_r": 2.0, "max_losing_streak": 2, "max_open": 3}
+
+
 if __name__ == "__main__":
     test_rs_uses_btc_at_same_time()
     test_sweep_two_bars_before_reclaim()
@@ -88,4 +96,5 @@ if __name__ == "__main__":
     test_cooldown_blocks_repeat_alerts()
     test_reclaim_close_setting()
     test_direction_switches_and_bool_settings()
+    test_risk_stats()
     print("test_backtest_logic: PASS")
