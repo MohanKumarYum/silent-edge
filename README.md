@@ -25,3 +25,11 @@ ask for more months.
 ## Backtest
     python backtest.py 6                # top up the cache, then backtest 6 months
     python backtest.py 6 --offline      # backtest from bt_data/ only, no network
+    python backtest.py split            # out-of-sample test: first half vs second half of bt_data/
+    python backtest.py split --set=reclaim_close_top_pct=0.7   # same, with one setting changed
+
+## Testing changes without fooling yourself
+Decide on a change using PERIOD 1 of `python backtest.py split` only, then check it once
+on PERIOD 2 without further tweaks. Keep it only if it also holds in PERIOD 2.
+Checks: `bash run_tests.sh`, `python audit_mirror.py` (long/short symmetry on real data),
+`python audit_fills.py <5m folder>` (replays trades on 5-minute candles).

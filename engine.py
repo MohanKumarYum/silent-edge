@@ -258,7 +258,9 @@ def _detect_setup_a_long(c1h, c4h, cfg):
     if last.close <= recent_low:
         return None
     rng = last.high - last.low
-    if rng <= 0 or (last.close - last.low) / rng < cfg.reclaim_close_top_pct:
+    # The reclaim candle must close in the top reclaim_close_top_pct of its range
+    # (0.30 = top 30%, i.e. at least 70% of the way from low to high).
+    if rng <= 0 or (last.close - last.low) / rng < 1.0 - cfg.reclaim_close_top_pct:
         return None
     vol_med = median([c.volume for c in c1h[-21:-1]])
     if vol_med == 0 or last.volume < cfg.reclaim_vol_mult * vol_med:

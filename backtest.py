@@ -11,7 +11,7 @@ WARMUP_DAYS = 70   # BTC daily regime needs ~57 completed days before the first 
 FEE = 0.00055
 SLIP = 0.0005
 
-def prepare(months=6, symbols=None, offline=False):
+def prepare(months=6, symbols=None, offline=False, start_ms=None):
     """Load history from bt_data/, topping it up from Bybit unless offline."""
     client = None
     if not offline:
@@ -31,7 +31,7 @@ def prepare(months=6, symbols=None, offline=False):
         saved = cache.instruments()
         inst_meta = {s: saved.get(s, {}) for s in symbols}
         syms = list(symbols)
-    start = cache.now - months * 30 * DAY
+    start = start_ms if start_ms is not None else cache.now - months * 30 * DAY
     warm = start - WARMUP_DAYS * DAY      # candles before the window feed indicators only
     c1h, c4h, funding, oi = {}, {}, {}, {}
     for n, sym in enumerate(syms, 1):
@@ -97,9 +97,18 @@ def _make_snapshot(sym, t, c1h_slice, funding_hist, oi_hist, meta):
                     open_interest=oi_now, open_interest_value=oi_now * price,
                     launch_time=launch, funding_8h=f_8h)
 
-def run(months=6, symbols=None, offline=False):
-    cfg = Config()
-    syms, c1h_all, c4h_all, funding_all, oi_all, inst_meta, window_start = prepare(months, symbols, offline)
+def run(months=6, symbols=None, offline=False, start_ms=None, end_ms=None, cfg=None, data=None):
+    """Backtest signals between start_ms and end_ms (default: the last `months` months).
+
+    data: a prepare() result to reuse (the split test loads the cache once for both halves).
+    """
+    cfg = cfg or Config()
+    if data is None:
+        data = prepare(months, symbols, offline, start_ms)
+    syms, c1h_all, c4h_all, funding_all, oi_all, inst_meta, window_start = data
+    if start_ms is not None:
+        window_start = start_ms
+    window_end = end_ms if end_ms is not None else float("inf")
     if "BTCUSDT" not in c4h_all:
         print("no BTCUSDT data"); return
     btc4 = c4h_all["BTCUSDT"]
@@ -130,13 +139,16 @@ def run(months=6, symbols=None, offline=False):
         # same elements, same order as _make_snapshot's sum(c1s[-24:]), so the result is identical
         t24 = lambda i: sum(c.turnover for c in c1h[max(0, i - 23):i + 1])
         first = next((i for i in range(len(c1h)) if c1h[i].ts + 3_600_000 >= window_start), len(c1h))
-        if all(t24(i) < floor_wd for i in range(max(100, first), len(c1h) - 1)):
+        last = next((i for i in range(len(c1h) - 1, -1, -1) if c1h[i].ts + 3_600_000 <= window_end), -1)
+        if all(t24(i) < floor_wd for i in range(max(100, first), min(len(c1h) - 1, last + 1))):
             continue
         n_coins += 1
         for i in range(100, len(c1h) - 1):
             t = c1h[i].ts + 3_600_000
             if t < window_start:              # warm-up bars: indicators only, no trades
                 continue
+            if t > window_end:
+                break
             weekend = datetime.fromtimestamp(t / 1000, tz=timezone.utc).weekday() >= 5
             if t24(i) < (floor_we if weekend else floor_wd):
                 skipped_bars += 1
@@ -313,18 +325,67 @@ def report(trades):
             print(f"  setup {s}: n={len(sub)} "
                   f"exp={sum(t['r'] for t in sub)/len(sub):.2f}R")
 
+def split_test(cfg=None):
+    """Out-of-sample check: backtest the first and second half of the cached history
+    separately with the same settings. Decide changes on the first half only, then
+    confirm once on the second half."""
+    cache = Cache(None, offline=True)
+    btc = cache.index.get("BTCUSDT_60", {})
+    if not btc.get("from"):
+        raise SystemExit("No cached BTC data. Run: python backtest.py download 24")
+    first = btc["from"] + (WARMUP_DAYS + 1) * DAY
+    end = btc["to"] + HOUR
+    mid = first + (end - first) // 2
+    day = lambda ms: datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+    data = prepare(offline=True, start_ms=first)
+    out = {}
+    for label, a, b in (("PERIOD 1 (decide here)", first, mid), ("PERIOD 2 (confirm here)", mid, end)):
+        print(f"\n=== {label}: {day(a)} to {day(b)} ===")
+        out[label] = run(offline=True, start_ms=a, end_ms=b, cfg=cfg, data=data)
+    return out
+
+
+def _parse_cfg(sets):
+    cfg = Config()
+    for kv in sets:
+        k, v = kv.split("=", 1)
+        if not hasattr(cfg, k):
+            raise SystemExit(f"unknown setting: {k}")
+        setattr(cfg, k, type(getattr(cfg, k))(v))
+        print(f"setting {k} = {getattr(cfg, k)}")
+    return cfg
+
+
+def _ms(day):
+    return int(datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
 USAGE = """usage:
   python backtest.py download [months]   fill/top up bt_data/ (crypto USDT perps trading now), no backtest
   python backtest.py [months]            top up the cache, then backtest
-  python backtest.py [months] --offline  backtest from bt_data/ only, no network"""
+  python backtest.py [months] --offline  backtest from bt_data/ only, no network
+  python backtest.py split               out-of-sample test: first half vs second half of the cache
+options (offline runs and split):
+  --from=YYYY-MM-DD --to=YYYY-MM-DD      backtest an exact date range (offline)
+  --set=name=value                       try a setting without editing config.py, e.g.
+                                         --set=reclaim_close_top_pct=0.7  (the old, looser rule)"""
 
 if __name__ == "__main__":
     import sys
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    flags = {a for a in sys.argv[1:] if a.startswith("--")}
-    if flags - {"--offline"} or (args and args[0] in ("-h", "help")):
+    flags = [a for a in sys.argv[1:] if a.startswith("--")]
+    opts = {f.split("=", 1)[0]: f.split("=", 1)[1] for f in flags if "=" in f and not f.startswith("--set=")}
+    sets = [f[len("--set="):] for f in flags if f.startswith("--set=")]
+    known = {"--offline"} | {"--from", "--to"}
+    bad = [f for f in flags if f.split("=", 1)[0] not in known and not f.startswith("--set=")]
+    if bad or (args and args[0] in ("-h", "help")):
         print(USAGE); sys.exit(0)
     if args and args[0] == "download":
         download(int(args[1]) if len(args) > 1 else 6)
+    elif args and args[0] == "split":
+        split_test(_parse_cfg(sets))
+    elif "--from" in opts:
+        run(offline=True, start_ms=_ms(opts["--from"]),
+            end_ms=_ms(opts["--to"]) if "--to" in opts else None, cfg=_parse_cfg(sets))
     else:
-        run(months=int(args[0]) if args else 6, offline="--offline" in flags)
+        run(months=int(args[0]) if args else 6, offline="--offline" in flags, cfg=_parse_cfg(sets))
