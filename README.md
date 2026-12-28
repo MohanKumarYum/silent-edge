@@ -26,7 +26,10 @@ ask for more months.
     python backtest.py 6                # top up the cache, then backtest 6 months
     python backtest.py 6 --offline      # backtest from bt_data/ only, no network
     python backtest.py split            # out-of-sample test: first half vs second half of bt_data/
-    python backtest.py split --set=reclaim_close_top_pct=0.7   # same, with one setting changed
+    python backtest.py split --set=trade_longs=true             # same, with one setting changed
+
+Longs are switched off by default (trade_longs in config.py) because they lost money in
+both halves of the split test; only short setups are alerted and backtested.
 
 ## Testing changes without fooling yourself
 Decide on a change using PERIOD 1 of `python backtest.py split` only, then check it once

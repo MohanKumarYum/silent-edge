@@ -63,15 +63,22 @@ def test_cooldown_blocks_repeat_alerts():
     assert len(trades) == 2                        # bar 3 is inside the 6h cooldown at the same price
 
 
-def test_reclaim_must_close_in_top_30pct():
+def test_reclaim_close_setting():
     from test_setup_synthetic import make_1h_setup_a
     c4 = make_4h_uptrend() + make_4h_pullback()
     c1 = make_1h_setup_a()
     last = c1[-1]                                   # range 113.5-114.65; close 114.2 is 61% up
     c1[-1] = Candle(last.ts, last.open, 114.65, 113.5, 114.2, 2000, 2000 * 114.2)
-    assert detect_setup_a("T", c1, c4, Config(), "long") is None
-    loose = Config(); loose.reclaim_close_top_pct = 0.7  # the old rule: anywhere in the top 70%
-    assert detect_setup_a("T", c1, c4, loose, "long") is not None
+    strict = Config(); strict.reclaim_close_top_pct = 0.30   # top 30% only
+    assert detect_setup_a("T", c1, c4, strict, "long") is None
+    assert detect_setup_a("T", c1, c4, Config(), "long") is not None   # default: top 70%
+
+
+def test_direction_switches_and_bool_settings():
+    from backtest import _parse_cfg
+    assert Config().trade_longs is False and Config().trade_shorts is True
+    assert _parse_cfg(["trade_longs=true"]).trade_longs is True
+    assert _parse_cfg(["trade_longs=False"]).trade_longs is False
 
 
 if __name__ == "__main__":
@@ -79,5 +86,6 @@ if __name__ == "__main__":
     test_sweep_two_bars_before_reclaim()
     test_costs_fees_on_every_fill_and_funding()
     test_cooldown_blocks_repeat_alerts()
-    test_reclaim_must_close_in_top_30pct()
+    test_reclaim_close_setting()
+    test_direction_switches_and_bool_settings()
     print("test_backtest_logic: PASS")

@@ -2,6 +2,12 @@ from dataclasses import dataclass
 
 @dataclass
 class Config:
+    # Directions to trade. Longs lost in all four split-test runs (Dec 2026:
+    # -0.22R/-0.08R per trade with the current rules) while shorts held up
+    # (+0.13R/+0.06R). Longs stay off until the long side is fixed; set True to re-enable.
+    trade_longs: bool = False
+    trade_shorts: bool = True
+
     min_turnover_24h_usd: float = 15_000_000
     weekend_turnover_mult: float = 1.5
     max_oi_to_turnover: float = 1.2
@@ -30,7 +36,9 @@ class Config:
     pullback_max_bar_body_atr: float = 1.5
     sweep_atr: float = 0.15
     reclaim_max_bars: int = 2
-    reclaim_close_top_pct: float = 0.30
+    # Reclaim candle must close in the top 70% of its range. Split test (Dec 2026):
+    # top 70% beat top 30% in both periods (-0.05R/+0.01R vs -0.09R/-0.02R per trade).
+    reclaim_close_top_pct: float = 0.70
     reclaim_vol_mult: float = 1.8
     extended_atr: float = 1.5
     late_impulse_atr: float = 3.0

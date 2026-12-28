@@ -149,6 +149,8 @@ class Scanner:
 
             rs = rs_flag(c4h, btc4, 6, cfg.rs_threshold)
             for direction in ("long", "short"):
+                if not (cfg.trade_longs if direction == "long" else cfg.trade_shorts):
+                    continue
                 if direction == "long" and not regime.allow_long:
                     continue
                 if direction == "short" and not regime.allow_short:

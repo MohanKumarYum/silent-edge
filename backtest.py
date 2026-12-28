@@ -163,6 +163,8 @@ def run(months=6, symbols=None, offline=False, start_ms=None, end_ms=None, cfg=N
             c1s = c1h[max(0, i - 100):i + 1]
             rs = rs_flag(c4s, btc_upto(btc4, t), 6, cfg.rs_threshold)
             for d in ("long", "short"):
+                if not (cfg.trade_longs if d == "long" else cfg.trade_shorts):
+                    continue
                 if d == "long" and not reg.allow_long:
                     continue
                 if d == "short" and not reg.allow_short:
@@ -351,7 +353,13 @@ def _parse_cfg(sets):
         k, v = kv.split("=", 1)
         if not hasattr(cfg, k):
             raise SystemExit(f"unknown setting: {k}")
-        setattr(cfg, k, type(getattr(cfg, k))(v))
+        cur = getattr(cfg, k)
+        if isinstance(cur, bool):              # bool("False") is True, so parse it explicitly
+            if v.lower() not in ("true", "false", "1", "0", "yes", "no"):
+                raise SystemExit(f"{k} needs true or false, got {v}")
+            setattr(cfg, k, v.lower() in ("true", "1", "yes"))
+        else:
+            setattr(cfg, k, type(cur)(v))
         print(f"setting {k} = {getattr(cfg, k)}")
     return cfg
 
@@ -368,7 +376,7 @@ USAGE = """usage:
 options (offline runs and split):
   --from=YYYY-MM-DD --to=YYYY-MM-DD      backtest an exact date range (offline)
   --set=name=value                       try a setting without editing config.py, e.g.
-                                         --set=reclaim_close_top_pct=0.7  (the old, looser rule)"""
+                                         --set=trade_longs=true  (longs are off by default)"""
 
 if __name__ == "__main__":
     import sys
