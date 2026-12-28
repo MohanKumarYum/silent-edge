@@ -63,11 +63,50 @@ Decisions taken: longs off (`trade_longs = False`), reclaim close top 70%. Setup
 
 0. **Risk sizing: decided, no cap.** The owner takes or skips each alert in Telegram and accepts the drawdowns above; no limit on open trades in code.
 
-1. **Live vs backtest replay: done.** `python audit_live_parity.py [coins] [days]` drives `live.Scanner.scan_once()` hour by hour with a replay client serving cached data as of each scan, and compares every alert with `backtest.scan_signals`. First run (30 coins, 20 days): 5 signals each side, identical prices and grades: PASS. Run larger (e.g. 60 coins, 60 days) on a fast machine. Known gap: live requests 1h open interest, the cache has 4h; both sides use 4h in the replay.
-2. **Why longs fail.** Investigate on PERIOD 1 only (entry timing, regime filter letting longs through, late-impulse/extension rules, target placement), confirm on PERIOD 2.
-3. **Gate tests on real data.** Liquidity, crowding and regime gates have only been checked by reading; add tests with recorded real snapshots.
-4. **Live plumbing.** Fixed: `live.py` now loads `.env` and accepts `TELEGRAM_*` or `TG_*` names (`test_telegram_settings_accept_both_names`). Still open: post-loss cooldown in live relies on a manual stop callback; the backtest applies it automatically.
-5. **Paper trading.** Run live alerts with no money for 2-4 weeks and compare every alert with what the backtest says for the same bars. Then trade the smallest size first.
+1. **Live vs backtest replay: done.** `python audit_live_parity.py [coins] [days]` drives `live.Scanner.scan_once()` hour by hour with a replay client serving cached data as of each scan, and compares every alert with `backtest.scan_signals`. 60 coins, 60 days: 13 signals each side, identical prices and grades: PASS. Known gap: live requests 1h open interest, the cache has 4h; both sides use 4h in the replay.
+2. **Rejection funnel: record where every candidate drops off (do this before tuning anything).**
+   Over two years BTC trended up, crashed and ranged, and many alts pumped and dumped
+   while BTC was flat, so the cache has enough variety to see exactly which rule stops
+   the bot, for longs and shorts alike.
+
+   *What to record.* For every liquid coin-hour and each direction, the first step that
+   rejects it, the metric that failed, its threshold and how close it came, plus context:
+
+   | Stage | Checks (in code order) | Metric to log |
+   |---|---|---|
+   | Universe / liquidity pre-check | 24h turnover vs floor (weekend x1.5) | turnover, floor |
+   | BTC regime | regime state allows the direction | state, 4H/1D trend, 3-bar BTC return |
+   | Relative strength | RS required for longs / RW for shorts in some regimes | coin minus BTC 6-bar return |
+   | Setup A | 4H trend (close vs EMA50, EMA slope), swing high too recent, pullback depth, pullback bar body, late impulse, sweep below recent low, close back above level, close position in range, reclaim volume, news-size candle, extended from level, stop size, targets / RR | value and threshold for the failing check |
+   | Setup B | coil found (range vs ATR), BB-width percentile, ceiling touches, breakout distance, breakout body, breakout volume, news-size candle, resistance wall, stop size, targets / RR | value and threshold |
+   | Gates | liquidity (turnover, OI/turnover, derivs/spot, listing age), crowding (sustained funding, OI spike, funding z-score), grade (RR, penalties) | value and threshold |
+   | Cooldown | repeat within 6h at similar price, post-loss block | hours since last, price move in ATR |
+   | Outcome | trade result | R, TP1 hit, exit reason |
+
+   Context on every row: time, coin, BTC regime, coin 24h and 7d return, ATR as % of price.
+
+   *How (no behaviour change).* Give the detectors and gates an optional `trace` argument
+   that records the failing check and its numbers; normal runs pass nothing. Add
+   `python backtest.py split --trace` to write `bt_trace/period1.csv` and `period2.csv`.
+   Prove behaviour is unchanged by rerunning `audit_lookahead.py`, `audit_mirror.py`,
+   `audit_live_parity.py` and the split baseline: signals must be identical.
+
+   *Reports to build from the trace (PERIOD 1 only for decisions):*
+   - Funnel per direction: how many coin-hours survive each stage, and where most die.
+   - Top rejection reasons per setup and direction, with value distributions.
+   - Near misses: candidates that failed one check by less than 10-20% of its threshold,
+     and what those trades would have returned (re-simulated with that one check removed).
+   - Missed moves: find every large move (for example at least 3x ATR within 24-72h,
+     up or down, on liquid coins) and show which step rejected the coin around its start.
+     This shows where the bot is blind to the volatility that was there.
+   - Taken trades vs rejected candidates by regime (BTC up / down / ranging / alt-only moves).
+
+   *Guardrail.* Change at most one rule at a time, decide on PERIOD 1, confirm once on
+   PERIOD 2, and keep only what holds in both. A rule that only helps one period is noise.
+3. **Why longs fail.** Use the funnel and missed-move reports above. Investigate on PERIOD 1 only (entry timing, regime filter letting longs through, late-impulse/extension rules, target placement), confirm on PERIOD 2. Investigate on PERIOD 1 only (entry timing, regime filter letting longs through, late-impulse/extension rules, target placement), confirm on PERIOD 2.
+4. **Gate tests on real data.** Liquidity, crowding and regime gates have only been checked by reading; add tests with recorded real snapshots.
+5. **Live plumbing.** Fixed: `live.py` now loads `.env` and accepts `TELEGRAM_*` or `TG_*` names (`test_telegram_settings_accept_both_names`). Still open: post-loss cooldown in live relies on a manual stop callback; the backtest applies it automatically.
+6. **Paper trading.** Paper alerts started Dec 2026 (`caffeinate -i python live.py`); every alert is stored in `silent-edge.db`. Run live alerts with no money for 2-4 weeks and compare every alert with what the backtest says for the same bars. Then trade the smallest size first.
 
 ## Known modelling choices (not bugs)
 
