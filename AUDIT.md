@@ -1,5 +1,13 @@
 # silent-edge audit: status and plan (Dec 2026)
 
+> **For the next reviewer.** Before this code existed, the owner and an earlier AI session
+> wrote a design (`docs/AlertSystem_Design.md`) and a Phase 1 build spec
+> (`docs/AlertSystem_Phase1_Spec.md`). They are earlier thinking, not a description of this
+> code. Please review the current code against them: where they match, confirm it; where
+> they differ, flag it and discuss with the owner before changing anything. The table under
+> "Original design spec vs the code" lists the known differences. Decisions recorded in this
+> audit (for example no caps on alerts or open trades, longs off) are newer and take priority.
+
 Hand-off notes for anyone continuing the review. Read with README.md.
 
 ## How to check the code
@@ -107,6 +115,30 @@ Decisions taken: longs off (`trade_longs = False`), reclaim close top 70%. Setup
 4. **Gate tests on real data.** Liquidity, crowding and regime gates have only been checked by reading; add tests with recorded real snapshots.
 5. **Live plumbing.** Fixed: `live.py` now loads `.env` and accepts `TELEGRAM_*` or `TG_*` names (`test_telegram_settings_accept_both_names`). Still open: post-loss cooldown in live relies on a manual stop callback; the backtest applies it automatically.
 6. **Paper trading.** Paper alerts started Dec 2026 (`caffeinate -i python live.py`); every alert is stored in `silent-edge.db`. Run live alerts with no money for 2-4 weeks and compare every alert with what the backtest says for the same bars. Then trade the smallest size first.
+
+## Original design spec vs the code
+
+`docs/AlertSystem_Design.md` (master design) and `docs/AlertSystem_Phase1_Spec.md` (Phase 1
+build spec) were written in an Aside session on 2026-12-27 for a separate always-on scanner.
+The Phase 1 spec assumes a Node.js/TypeScript service; silent-edge is Python. Treat the
+design as the reference for intent, not as a description of this code. Where a later
+decision in this audit differs, the later decision wins (for example: no cap on open
+trades or alerts per day, longs off, owner takes or skips each alert).
+
+Gaps between the design and silent-edge today, to review one by one with the split test:
+
+| Area | Design | silent-edge now |
+|---|---|---|
+| Liquidity gate | $3M 24h turnover + $2M 7-day median, order-book depth within 1% >= max($30k, 5x position), spread <= 0.08%, wake-up lane, OI/turnover vs the coin's own 30-day median | $15M 24h turnover ($22.5M weekends), OI/turnover <= 1.2, no order-book check |
+| Universe | denylist of non-crypto, listing age >= 14 days, skip 60-minute funding coins | Bybit `symbolType` crypto filter, listing age >= 30 days |
+| Stop | buffer max(0.3x ATR(1H), 0.1%), min 0.6x ATR(1H), max min(2.5x ATR(4H), 8%), round-number nudge | buffer max(0.35x ATR(1H), 0.15%), max 6% |
+| Targets | TP1 = nearest 4H swing minus 0.15x ATR(4H), reject if < 1R net; TP2 capped at 1.618 extension, reject if < 2.5R net of 0.16% costs | swing-high TP1 in 1-1.2R, TP2 <= 2.5R, min 2R gross |
+| After TP1 | trail stop to last 1H higher low (backtest vs breakeven) | stop to breakeven |
+| Sizing | 3% risk of equity, 5x cap, 20% of depth, open-risk cap 6% | none (alerts only) |
+| Ranking / caps | score 0-100, fire >= 70, max 2 per scan / 5 per day, cluster and market-wide limits | none; grade A/A+ only (owner decided: no caps) |
+| Cooldowns | 24h per symbol, 48h after a stop | 6h unless price moved 1.5x ATR(4H), 12h after a stop |
+| Cards / health | "Valid: 2h" line, daily health message 08:00 Sydney, Telegram commands | alert card with Take/Ignore only |
+| Near misses | score 60-69 logged to the paper log | not logged (see the rejection funnel item) |
 
 ## Known modelling choices (not bugs)
 
