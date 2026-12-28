@@ -145,3 +145,19 @@ Gaps between the design and silent-edge today, to review one by one with the spl
 - If one hourly bar touches both stop and target, the stop is assumed first (5m replay found no such case in Sep-Dec 2026).
 - Entry at the next bar's open plus 0.05% slippage; taker fee 0.055% on every fill; TP fills without slippage.
 - Liquidity floor $15M/day ($22.5M weekends) keeps the bot to roughly 30-60 coins at any time.
+
+## Review of 3aaf10a (28 Dec)
+
+Shared closed-bar indicators, two mirrored setups, public Bybit market data, structural
+stops and Telegram decisions match the design in principle. Additional differences:
+6-bar BTC return spread instead of beta ranks, no breadth or timed shock mute,
+three sustained funding settlements instead of a funding/OI/price conjunction.
+A rejects large late impulses and uses a 12-hour reference. B coils on 4H bars
+and enters around the breakout close. No macro calendar or book snapshots.
+The 30-day listing rule has a high-turnover/low-OI exception.
+
+Deferred pending discussion: A+ requires 3R despite 2.5R cap, short why text
+retains flipped long wording/prices, current price is the trigger close, Telegram
+success and callback chat/duplicates aren't validated, watch path requires longs.
+No live caller of DB.mark_stop exists. Replay bypasses cooldowns and uses 4H OI.
+No live changes or strategy edits. Owner chose funnel first.
