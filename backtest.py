@@ -59,6 +59,11 @@ def _slice_4h(c4h, t):
             hi = mid - 1
     return ans
 
+def btc_upto(btc4, t):
+    """Closed BTC 4H bars up to time t (matched by time, not by the coin's bar index)."""
+    pb = _slice_4h(btc4, t)
+    return btc4[max(0, pb - 200):pb + 1]
+
 def _daily_from_hourly(candles):
     """Aggregate closed hourly candles into UTC daily OHLCV candles."""
     from models import Candle
@@ -144,7 +149,7 @@ def run(months=6, symbols=None, offline=False):
                 continue
             c4s = c4h[max(0, p4 - 200):p4 + 1]
             c1s = c1h[max(0, i - 100):i + 1]
-            rs = rs_flag(c4s, btc4[:p4 + 1], 6, cfg.rs_threshold)
+            rs = rs_flag(c4s, btc_upto(btc4, t), 6, cfg.rs_threshold)
             for d in ("long", "short"):
                 if d == "long" and not reg.allow_long:
                     continue
@@ -188,73 +193,111 @@ def run(months=6, symbols=None, offline=False):
         gated.append((sym, i, sig))
 
     print(f"after gates: {len(gated)}")
-    trades = []
-    for sym, i, sig in gated:
-        tr = simulate(c1h_all[sym], i, sig)
-        if tr:
-            trades.append(tr)
+    trades = apply_cooldown_and_simulate(gated, c1h_all, funding_all, cfg)
+    print(f"after cooldown: {len(trades)} trades")
     report(trades)
     return trades
 
-def simulate(c1h, entry_idx, sig):
+def apply_cooldown_and_simulate(gated, c1h_all, funding_all, cfg):
+    """Simulate signals in time order with the live scanner's cooldown rules.
+
+    Live (live.py _cooldown_ok) suppresses a repeat alert for the same symbol,
+    direction and setup within cooldown_hours unless price moved at least
+    cooldown_price_delta_atr * ATR(4H), and blocks it for post_loss_hours after a
+    stop-out. Without this the backtest counted one persistent setup as several trades.
+    """
+    trades, state = [], {}
+    for sym, i, sig in sorted(gated, key=lambda g: g[2].ts):
+        key = (sym, sig.direction, sig.setup)
+        st = state.get(key)
+        now = sig.ts
+        if st:
+            if st.get("stop_ts") and st["stop_ts"] <= now < st["stop_ts"] + cfg.post_loss_hours * HOUR:
+                continue
+            if now - st["fire_ts"] < cfg.cooldown_hours * HOUR and \
+                    abs(sig.entry_ref - st["price"]) < cfg.cooldown_price_delta_atr * sig.atr4:
+                continue
+        tr = simulate(c1h_all[sym], i, sig, funding_all.get(sym, []))
+        st = {"fire_ts": now, "price": sig.entry_ref, "stop_ts": (st or {}).get("stop_ts")}
+        if tr:
+            trades.append(tr)
+            if tr["stopped"] and tr["r"] < 0:
+                st["stop_ts"] = tr["exit_ts"]
+        state[key] = st
+    return trades
+
+def simulate(c1h, entry_idx, sig, funding=()):
+    """Hourly-bar trade simulation: half off at TP1 then stop to breakeven, rest at TP2,
+    stop or a 72-hour time exit. If one bar touches stop and target, the stop is assumed
+    first (conservative). Costs: taker fee on every fill, slippage on market fills, and
+    funding paid (longs) or received (shorts) at each settlement while the trade is open."""
     if entry_idx + 1 >= len(c1h):
         return None
+    long = sig.direction == "long"
     eb = c1h[entry_idx + 1]
-    entry = eb.open * (1 + SLIP if sig.direction == "long" else 1 - SLIP)
+    entry = eb.open * (1 + SLIP if long else 1 - SLIP)
     stop, tp1, tp2 = sig.stop, sig.tp1, sig.tp2
-    risk = (entry - stop) if sig.direction == "long" else (stop - entry)
+    risk = (entry - stop) if long else (stop - entry)
     if risk <= 0:
         return None
-    remaining, realized = 1.0, 0.0
-    tp1_hit, be, just_tp1 = False, False, False
-    exit_bar, exit_p = entry_idx + 1, eb.open
+    gain = (lambda p: (p - entry) / risk) if long else (lambda p: (entry - p) / risk)
+    remaining, realized, fills = 1.0, 0.0, [(1.0, entry)]
+    tp1_hit, just_tp1, tp1_bar = False, False, None
+    stopped, exit_bar, exit_p = False, entry_idx + 1, None
     for j in range(entry_idx + 1, min(len(c1h), entry_idx + 1 + 72)):
         bar = c1h[j]
         exit_bar = j
-        if sig.direction == "long":
-            if bar.low <= stop:
-                exit_p = stop * (1 - SLIP)
-                realized += remaining * (exit_p - entry) / risk
-                return _finish(sig, realized, exit_p, tp1_hit, be, entry)
-            if not tp1_hit and bar.high >= tp1:
-                realized += 0.5 * (tp1 - entry) / risk
-                remaining -= 0.5
-                tp1_hit, be, stop, just_tp1 = True, True, entry, True
-                continue
-            if tp1_hit and not just_tp1 and bar.high >= tp2:
-                realized += remaining * (tp2 - entry) / risk
-                return _finish(sig, realized, tp2, tp1_hit, be, entry)
-        else:
-            if bar.high >= stop:
-                exit_p = stop * (1 + SLIP)
-                realized += remaining * (entry - exit_p) / risk
-                return _finish(sig, realized, exit_p, tp1_hit, be, entry)
-            if not tp1_hit and bar.low <= tp1:
-                realized += 0.5 * (entry - tp1) / risk
-                remaining -= 0.5
-                tp1_hit, be, stop, just_tp1 = True, True, entry, True
-                continue
-            if tp1_hit and not just_tp1 and bar.low <= tp2:
-                realized += remaining * (entry - tp2) / risk
-                return _finish(sig, realized, tp2, tp1_hit, be, entry)
+        hit_stop = bar.low <= stop if long else bar.high >= stop
+        if hit_stop:
+            exit_p = stop * (1 - SLIP) if long else stop * (1 + SLIP)
+            stopped = True
+            break
+        hit_tp1 = bar.high >= tp1 if long else bar.low <= tp1
+        if not tp1_hit and hit_tp1:
+            realized += 0.5 * gain(tp1)
+            fills.append((0.5, tp1))
+            remaining = 0.5
+            tp1_hit, just_tp1, tp1_bar, stop = True, True, j, entry
+            continue
+        hit_tp2 = bar.high >= tp2 if long else bar.low <= tp2
+        if tp1_hit and not just_tp1 and hit_tp2:
+            exit_p = tp2
+            break
         just_tp1 = False
-    exit_p = c1h[exit_bar].close
-    realized += remaining * ((exit_p - entry) if sig.direction == "long"
-                              else (entry - exit_p)) / risk
-    return _finish(sig, realized, exit_p, tp1_hit, be, entry)
-
-def _finish(sig, r, exit_p, tp1_hit, be, entry):
-    fees_r = FEE * (entry + exit_p) / max(1e-9, abs(entry - sig.stop))
+    if exit_p is None:
+        exit_p = c1h[exit_bar].close
+    realized += remaining * gain(exit_p)
+    fills.append((remaining, exit_p))
+    fees_r = sum(q * FEE * p for q, p in fills) / risk
+    # funding settlements between the entry fill and the end of the exit bar
+    t0, t1 = eb.ts, c1h[exit_bar].ts + HOUR
+    tp1_t = c1h[tp1_bar].ts + HOUR if tp1_bar is not None else None
+    funding_r = 0.0
+    for ts, rate in funding:
+        if t0 < ts <= t1:
+            frac = 0.5 if (tp1_t is not None and ts >= tp1_t) else 1.0
+            funding_r += (-rate if long else rate) * frac * entry / risk
     return {"symbol": sig.symbol, "direction": sig.direction,
             "setup": sig.setup, "grade": sig.grade or "?",
-            "rr": sig.rr, "r": r - fees_r,
-            "tp1_hit": tp1_hit, "be": be}
+            "rr": sig.rr, "r": realized - fees_r + funding_r,
+            "r_gross": realized, "fees_r": fees_r, "funding_r": funding_r,
+            "tp1_hit": tp1_hit, "be": tp1_hit, "stopped": stopped,
+            "entry_ts": eb.ts, "exit_ts": t1}
 
 def report(trades):
     if not trades:
         print("no trades"); return
     n = len(trades)
     wins = [t for t in trades if t["r"] > 0]
+    if "fees_r" in trades[0]:
+        print(f"costs per trade: gross={sum(t['r_gross'] for t in trades)/n:+.2f}R "
+              f"fees={-sum(t['fees_r'] for t in trades)/n:.2f}R "
+              f"funding={sum(t['funding_r'] for t in trades)/n:+.3f}R")
+        for d in ("long", "short"):
+            sub = [t for t in trades if t["direction"] == d]
+            if sub:
+                print(f"  {d}: n={len(sub)} win={len([t for t in sub if t['r'] > 0])/len(sub):.1%} "
+                      f"exp={sum(t['r'] for t in sub)/len(sub):+.2f}R")
     print(f"trades={n} hit_rate={len(wins)/n:.1%} "
           f"expectancy={sum(t['r'] for t in trades)/n:.2f}R "
           f"total={sum(t['r'] for t in trades):.1f}R")

@@ -238,10 +238,13 @@ def _detect_setup_a_long(c1h, c4h, cfg):
     atr1 = atr1_arr[-1]
     if atr1 is None:
         return None
-    recent_low = min(c.low for c in c1h[-14:-2])
+    # The sweep may happen on any of the last reclaim_max_bars + 1 bars, so the level
+    # being swept is set by the 12 bars before those (they must not overlap).
+    nb = cfg.reclaim_max_bars + 1
+    recent_low = min(c.low for c in c1h[-(12 + nb):-nb])
 
     sweep_low = None
-    for k in range(cfg.reclaim_max_bars + 1, 0, -1):
+    for k in range(nb, 0, -1):
         if k >= len(c1h):
             continue
         bar = c1h[-k]
