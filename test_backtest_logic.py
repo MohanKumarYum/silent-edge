@@ -89,6 +89,17 @@ def test_risk_stats():
     assert rs == {"max_drawdown_r": 2.0, "max_losing_streak": 2, "max_open": 3}
 
 
+def test_telegram_settings_accept_both_names():
+    import live
+    assert live.telegram_settings({"TELEGRAM_BOT_TOKEN": "t", "TELEGRAM_CHAT_ID": "1"}) == ("t", "1", "1")
+    assert live.telegram_settings({"TG_TOKEN": "t", "TG_ALERTS": "1", "TG_WATCH": "2"}) == ("t", "1", "2")
+    try:
+        live.telegram_settings({})
+        assert False, "missing settings should stop the bot"
+    except SystemExit:
+        pass
+
+
 if __name__ == "__main__":
     test_rs_uses_btc_at_same_time()
     test_sweep_two_bars_before_reclaim()
@@ -97,4 +108,5 @@ if __name__ == "__main__":
     test_reclaim_close_setting()
     test_direction_switches_and_bool_settings()
     test_risk_stats()
+    test_telegram_settings_accept_both_names()
     print("test_backtest_logic: PASS")

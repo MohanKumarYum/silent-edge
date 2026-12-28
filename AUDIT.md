@@ -10,6 +10,7 @@ All offline, using the cached data in `bt_data/` (rebuild with `python backtest.
 |---|---|
 | `bash run_tests.sh` | Unit tests (needs internet for the last two steps) |
 | `python audit_lookahead.py [coins] [cutoffs]` | No signal uses data from after its bar: reruns the scan on data truncated at several cut-offs and compares |
+| `python audit_live_parity.py [coins] [days]` | The live scanner produces the same alerts as the backtest for the same bars |
 | `python audit_mirror.py [coins] [bars]` | Long and short logic are mirror images on real data |
 | `python audit_fills.py <5m folder>` | Hourly trade simulation matches a 5-minute replay |
 | `python backtest.py split` | Out-of-sample check: first half vs second half of the cache |
@@ -46,16 +47,26 @@ Verified with no issues found: look-ahead audit (3 cut-offs, 40 coins, both dire
 | Shorts (old reclaim rule) | 177 @ +0.13R | 103 @ +0.06R |
 | Setup B | 5 @ +1.01R | 3 @ -0.30R |
 
+Current baseline (`python backtest.py split`, shorts only, live-matching windows, commit 0d9a47c):
+
+| | Trades | Win | Avg | Total | Max drawdown | Longest losing streak | Most open at once |
+|---|---|---|---|---|---|---|---|
+| Period 1 (2025-02-28 to 2026-01-28) | 177 | 55.9% | +0.13R | +22.8R | 22.9R | 9 | 22 |
+| Period 2 (2026-01-28 to 2026-12-27) | 103 | 54.4% | +0.06R | +6.2R | 15.2R | 11 | 6 |
+
+Risk is the weak point: drawdowns are as large as a year's profit, and in a market dump up to 22
+correlated shorts were open at once. A cap on open positions is the next thing to test.
+
 Decisions taken: longs off (`trade_longs = False`), reclaim close top 70%. Setup B left as is (fires ~8 times in 2 years). Numbers above predate the live-window parity change; rerun `split` for the current baseline.
 
 ## Open items (next steps, in order)
 
-0. **Size risk from the new risk line.** Backtests now print max drawdown (R), longest losing streak and most trades open at once. Use them to choose risk per trade and a cap on open positions (not yet enforced in backtest or live).
+0. **Risk sizing: decided, no cap.** The owner takes or skips each alert in Telegram and accepts the drawdowns above; no limit on open trades in code.
 
-1. **Live vs backtest replay.** Drive `live.Scanner.scan_once()` hour by hour with a fake client that serves cached data as of time T (klines up to T, tickers built from candles, funding/OI up to T), patch `live.now_ms`, use `DB(":memory:")`, a no-op Telegram and an always-true `_cooldown_ok`, capture `_db_insert_signal`. Compare with `backtest.scan_signals` over the same window, signal by signal. Known unavoidable gap: live uses 1h OI, the cache has 4h OI.
+1. **Live vs backtest replay: done.** `python audit_live_parity.py [coins] [days]` drives `live.Scanner.scan_once()` hour by hour with a replay client serving cached data as of each scan, and compares every alert with `backtest.scan_signals`. First run (30 coins, 20 days): 5 signals each side, identical prices and grades: PASS. Run larger (e.g. 60 coins, 60 days) on a fast machine. Known gap: live requests 1h open interest, the cache has 4h; both sides use 4h in the replay.
 2. **Why longs fail.** Investigate on PERIOD 1 only (entry timing, regime filter letting longs through, late-impulse/extension rules, target placement), confirm on PERIOD 2.
 3. **Gate tests on real data.** Liquidity, crowding and regime gates have only been checked by reading; add tests with recorded real snapshots.
-4. **Live plumbing.** `live.py` needs `TG_TOKEN`, `TG_ALERTS`, `TG_WATCH`; `.env` uses different names and is never loaded. Post-loss cooldown in live relies on a manual stop callback; the backtest applies it automatically.
+4. **Live plumbing.** Fixed: `live.py` now loads `.env` and accepts `TELEGRAM_*` or `TG_*` names (`test_telegram_settings_accept_both_names`). Still open: post-loss cooldown in live relies on a manual stop callback; the backtest applies it automatically.
 5. **Paper trading.** Run live alerts with no money for 2-4 weeks and compare every alert with what the backtest says for the same bars. Then trade the smallest size first.
 
 ## Known modelling choices (not bugs)

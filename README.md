@@ -1,10 +1,11 @@
 # silent-edge — Bybit perp alert system
 
 ## Setup
-    export TG_TOKEN=...        # @BotFather token
-    export TG_ALERTS=-100...   # alerts channel
-    export TG_WATCH=-100...    # watchlist channel
+    cp .env.example .env       # then fill in TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID
     pip install -r requirements.txt
+
+live.py reads .env itself. TG_TOKEN / TG_ALERTS / TG_WATCH also work; the watch chat
+falls back to the alerts chat.
 
 ## Test order (run first!)
     bash run_tests.sh

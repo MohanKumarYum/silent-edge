@@ -258,15 +258,41 @@ class Scanner:
             sleep_s = 60.0 - (time.time() % 60.0) + 2.0
             time.sleep(max(1.0, sleep_s))
 
+def load_env(path=".env"):
+    """Read KEY=VALUE lines from .env into os.environ (values already set win)."""
+    try:
+        with open(path) as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    except OSError:
+        pass
+
+
+def telegram_settings(env=os.environ):
+    """Token, alerts chat and watch chat. Accepts TG_* or TELEGRAM_* names; the watch
+    chat falls back to the alerts chat so one chat is enough."""
+    token = env.get("TG_TOKEN") or env.get("TELEGRAM_BOT_TOKEN")
+    alerts = env.get("TG_ALERTS") or env.get("TELEGRAM_CHAT_ID")
+    watch = env.get("TG_WATCH") or env.get("TELEGRAM_WATCH_CHAT_ID") or alerts
+    missing = [n for n, v in (("TG_TOKEN or TELEGRAM_BOT_TOKEN", token),
+                              ("TG_ALERTS or TELEGRAM_CHAT_ID", alerts)) if not v]
+    if missing:
+        raise SystemExit("Missing in .env or environment: " + ", ".join(missing))
+    return token, alerts, watch
+
+
 def main():
-    for env in ("TG_TOKEN", "TG_ALERTS", "TG_WATCH"):
-        if env not in os.environ:
-            raise SystemExit(f"Missing environment variable: {env}")
+    load_env()
+    token, alerts_chat, watch_chat = telegram_settings()
 
     cfg = Config()
     db = DB(os.environ.get("DB_PATH", "silent-edge.db"))
     client = BybitClient()
-    tg = Telegram(os.environ["TG_TOKEN"], os.environ["TG_ALERTS"], os.environ["TG_WATCH"])
+    tg = Telegram(token, alerts_chat, watch_chat)
     scanner = Scanner(cfg, client, db, tg)
     threading.Thread(target=tg.poll, args=(scanner.on_callback,), daemon=True).start()
     print("scanner running...")
