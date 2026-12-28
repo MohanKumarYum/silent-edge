@@ -226,9 +226,9 @@ def apply_cooldown_and_simulate(gated, c1h_all, funding_all, cfg):
         state[key] = st
     return trades
 
-def simulate(c1h, entry_idx, sig, funding=()):
+def simulate(c1h, entry_idx, sig, funding=(), max_bars=72, bar_ms=HOUR):
     """Hourly-bar trade simulation: half off at TP1 then stop to breakeven, rest at TP2,
-    stop or a 72-hour time exit. If one bar touches stop and target, the stop is assumed
+    stop or a time exit after max_bars bars (72 hourly bars by default). If one bar touches stop and target, the stop is assumed
     first (conservative). Costs: taker fee on every fill, slippage on market fills, and
     funding paid (longs) or received (shorts) at each settlement while the trade is open."""
     if entry_idx + 1 >= len(c1h):
@@ -244,7 +244,7 @@ def simulate(c1h, entry_idx, sig, funding=()):
     remaining, realized, fills = 1.0, 0.0, [(1.0, entry)]
     tp1_hit, just_tp1, tp1_bar = False, False, None
     stopped, exit_bar, exit_p = False, entry_idx + 1, None
-    for j in range(entry_idx + 1, min(len(c1h), entry_idx + 1 + 72)):
+    for j in range(entry_idx + 1, min(len(c1h), entry_idx + 1 + max_bars)):
         bar = c1h[j]
         exit_bar = j
         hit_stop = bar.low <= stop if long else bar.high >= stop
@@ -270,8 +270,8 @@ def simulate(c1h, entry_idx, sig, funding=()):
     fills.append((remaining, exit_p))
     fees_r = sum(q * FEE * p for q, p in fills) / risk
     # funding settlements between the entry fill and the end of the exit bar
-    t0, t1 = eb.ts, c1h[exit_bar].ts + HOUR
-    tp1_t = c1h[tp1_bar].ts + HOUR if tp1_bar is not None else None
+    t0, t1 = eb.ts, c1h[exit_bar].ts + bar_ms
+    tp1_t = c1h[tp1_bar].ts + bar_ms if tp1_bar is not None else None
     funding_r = 0.0
     for ts, rate in funding:
         if t0 < ts <= t1:
@@ -282,7 +282,7 @@ def simulate(c1h, entry_idx, sig, funding=()):
             "rr": sig.rr, "r": realized - fees_r + funding_r,
             "r_gross": realized, "fees_r": fees_r, "funding_r": funding_r,
             "tp1_hit": tp1_hit, "be": tp1_hit, "stopped": stopped,
-            "entry_ts": eb.ts, "exit_ts": t1}
+            "entry_ts": eb.ts, "exit_ts": t1, "signal": sig}
 
 def report(trades):
     if not trades:
