@@ -63,16 +63,21 @@ Current baseline (`python backtest.py split`, shorts only, live-matching windows
 | Period 2 (2026-01-28 to 2026-12-27) | 103 | 54.4% | +0.06R | +6.2R | 15.2R | 11 | 6 |
 
 Risk is the weak point: drawdowns are as large as a year's profit, and in a market dump up to 22
-correlated shorts were open at once. A cap on open positions is the next thing to test.
+correlated shorts were open at once. The owner has explicitly declined position caps.
 
-Decisions taken: longs off (`trade_longs = False`), reclaim close top 70%. Setup B left as is (fires ~8 times in 2 years). Numbers above predate the live-window parity change; rerun `split` for the current baseline.
+Decisions taken: longs off (`trade_longs = False`), reclaim close top 70%. Setup B left as is (4 shorts in P1 and 1 in P2). Baseline reproduced on 28 Dec 2026 at 3aaf10a.
 
 ## Open items (next steps, in order)
 
 0. **Risk sizing: decided, no cap.** The owner takes or skips each alert in Telegram and accepts the drawdowns above; no limit on open trades in code.
 
-1. **Live vs backtest replay: done.** `python audit_live_parity.py [coins] [days]` drives `live.Scanner.scan_once()` hour by hour with a replay client serving cached data as of each scan, and compares every alert with `backtest.scan_signals`. 60 coins, 60 days: 13 signals each side, identical prices and grades: PASS. Known gap: live requests 1h open interest, the cache has 4h; both sides use 4h in the replay.
-2. **Rejection funnel: record where every candidate drops off (do this before tuning anything).**
+1. **Live vs backtest replay: done.** `python audit_live_parity.py [coins] [days]` drives `live.Scanner.scan_once()` hour by hour with a replay client serving cached data as of each scan, and compares every alert with `backtest.scan_signals`. 60 coins, 60 days: 13 signals each side, identical prices and grades: PASS. Cooldowns are disabled in this comparison. Known gap: live requests 1h open interest, the cache has 4h; both sides use 4h in the replay.
+2. **Rejection funnel implemented, full trace verification in progress.**
+   Run `python backtest.py split --trace`, then `python funnel_report.py`.
+   README describes the CSV schemas, denominator, censoring and counterfactual scope.
+   Offline tests, lookahead and 60x60 replay passed. Mirror output including all
+   10 differences identical to original commit 3aaf10a on the same cache.
+   No strategy rule changes. Original analysis brief follows.
    Over two years BTC trended up, crashed and ranged, and many alts pumped and dumped
    while BTC was flat, so the cache has enough variety to see exactly which rule stops
    the bot, for longs and shorts alike.
@@ -111,9 +116,9 @@ Decisions taken: longs off (`trade_longs = False`), reclaim close top 70%. Setup
 
    *Guardrail.* Change at most one rule at a time, decide on PERIOD 1, confirm once on
    PERIOD 2, and keep only what holds in both. A rule that only helps one period is noise.
-3. **Why longs fail.** Use the funnel and missed-move reports above. Investigate on PERIOD 1 only (entry timing, regime filter letting longs through, late-impulse/extension rules, target placement), confirm on PERIOD 2. Investigate on PERIOD 1 only (entry timing, regime filter letting longs through, late-impulse/extension rules, target placement), confirm on PERIOD 2.
+3. **Why longs fail.** Use the funnel and missed-move reports above. Investigate on PERIOD 1 only (entry timing, regime filter letting longs through, late-impulse/extension rules, target placement), confirm on PERIOD 2.
 4. **Gate tests on real data.** Liquidity, crowding and regime gates have only been checked by reading; add tests with recorded real snapshots.
-5. **Live plumbing.** Fixed: `live.py` now loads `.env` and accepts `TELEGRAM_*` or `TG_*` names (`test_telegram_settings_accept_both_names`). Still open: post-loss cooldown in live relies on a manual stop callback; the backtest applies it automatically.
+5. **Live plumbing.** Fixed: `live.py` now loads `.env` and accepts `TELEGRAM_*` or `TG_*` names (`test_telegram_settings_accept_both_names`). Still open: no live callback invokes mark_stop. The backtest applies post-loss cooldown automatically.
 6. **Paper trading.** Paper alerts started Dec 2026 (`caffeinate -i python live.py`); every alert is stored in `silent-edge.db`. Run live alerts with no money for 2-4 weeks and compare every alert with what the backtest says for the same bars. Then trade the smallest size first.
 
 ## Original design spec vs the code

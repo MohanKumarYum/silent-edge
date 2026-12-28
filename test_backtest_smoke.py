@@ -1,7 +1,8 @@
+import os
 from backtest import run
 
 def main():
-    trades = run(months=1, symbols=["BTCUSDT", "ETHUSDT"])
+    trades = run(months=1, offline=os.environ.get("OFFLINE") == "1", symbols=["BTCUSDT", "ETHUSDT"])
     if trades is None:
         print("backtest returned None"); return
     print(f"smoke: {len(trades)} trades")

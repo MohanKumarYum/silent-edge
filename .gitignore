@@ -12,3 +12,4 @@ bt_data/
 *.pkl
 *.tmp
 *.db
+bt_trace/

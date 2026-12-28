@@ -7,9 +7,14 @@ python test_setup_negative.py
 python test_db.py
 python test_data_cache.py
 python test_backtest_logic.py
+python test_funnel.py
 echo ""
-echo "=== connectivity (needs internet) ==="
-python test_bybit_connectivity.py
+if [[ "${OFFLINE:-0}" == 1 ]]; then
+    echo "=== offline mode, skipping Bybit connectivity ==="
+else
+    echo "=== connectivity (needs internet) ==="
+    python test_bybit_connectivity.py
+fi
 echo ""
 echo "=== backtest smoke (~2 min) ==="
 python test_backtest_smoke.py
