@@ -426,3 +426,50 @@ improved. The +1.03R increment became −0.77R without the best day.
 29 changed outcomes across 25 days. No retuning or other P2 experiments.
 See docs/Short_Research.md and local bt_trace/research/confirmation.csv.
 No live scanner restart, strategy changes, cache refresh or push.
+
+## Behaviour study plan (28 Dec, starting at 8dcf372)
+
+Exploration on Period 1 only. Keep strategies and scanner settings unchanged.
+For each coin use the UTC midnight at or before the start of the hourly
+trigger bar. No trigger or future candles. Rank continuous features against
+the contemporary median of coins with at least $15M prior-day turnover,
+requiring at least 10 peers including self. Split listing age at 180 days.
+Groups are independent comparisons, not intersected. Missing data stays
+unknown. No scoring, coin blacklists, threshold search or P2 diagnostics.
+
+Preselected contrasts for isolated P1 replays: 3.0 instead of 2.5 pullback
+limit only for high 30-day realised volatility, hold initial stop after TP1
+only for high trend efficiency, waive relative weakness only for low absolute
+BTC correlation. All other rules unchanged. Require baseline research screen
+plus a positive lower endpoint of a 99% paired seven-day resampling interval
+for incremental net R, positive increments in each half, and a positive
+increment excluding the best coin. Compare against the complementary group.
+Treat historical patterns as exploratory even if the screen passes. No
+further use of P2 to select or retune these previously investigated rules.
+
+### Behaviour results · 28 December 2026
+
+[Full study](docs/Behaviour_Study.md) covers 121,979 daily profiles and
+176 completed P1 shorts across 84 coins. One boundary-crossing trade is
+excluded from research only. All 176 baseline exits matched. Reconstructing
+110 snapshots from truncated inputs across ten symbols gave identical
+features. Reproduce the CSVs with `python backtest.py split --behaviour`
+after the research and trace runs in README. The interactive snapshot
+`bt_trace/research/behaviour/explorer.html` is local and ignored by Git.
+
+None of the three planned changes passed. Higher-volatility pullbacks
+added 4.02R over 12 changed trades, holding the original stop in stronger
+trends added 5.43R over 29, and waiving relative weakness for low absolute
+BTC correlation added 4.38R over 13. Each 99% interval included losses.
+No P2 experiment or live change.
+
+Of 13 comparisons, 30-day wick share stood out. Above the daily median,
+89 trades averaged +0.345R. Below it, 87 averaged −0.111R. This exploratory
+finding warrants forward paper observation with the definition frozen.
+Keep all alerts. Forward tagging has not been enabled.
+
+Offline suite passed with network checks skipped. Look-ahead passed,
+mirror output retained the same ten differences, live replay matched
+13/13, and the 18 trades with five-minute coverage matched at +9.11R.
+The standard split matched all 280 trade identities and outputs
+(P1 177 +0.13R, P2 103 +0.06R).

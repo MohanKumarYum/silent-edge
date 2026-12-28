@@ -291,7 +291,9 @@ def apply_cooldown_and_simulate(gated, c1h_all, funding_all, cfg, trace=None, *,
                 if trace:
                     trace.repeat(sig, st)
                 continue
-        tr = simulate(c1h_all[sym], i, sig, funding_all.get(sym, []), **(simulation or {}))
+        # Offline experiments may choose the exit policy from pre-entry data.
+        options = simulation(sig) if callable(simulation) else simulation
+        tr = simulate(c1h_all[sym], i, sig, funding_all.get(sym, []), **(options or {}))
         st = {"fire_ts": now, "price": sig.entry_ref, "stop_ts": (st or {}).get("stop_ts")}
         if trace:
             trace.outcome(sig, tr)
@@ -477,6 +479,7 @@ USAGE = """usage:
   python backtest.py download [months]   fill/top up bt_data/ (crypto USDT perps trading now), no backtest
   python backtest.py [months]            top up the cache, then backtest
   python backtest.py [months] --offline  backtest from bt_data/ only, no network
+  python backtest.py split --behaviour   offline rolling profiles and Period 1 contrasts
   python backtest.py split --research    offline short diagnostics on Period 1 only
   python backtest.py split --trace       write both diagnostic directions to bt_trace/
   python backtest.py split               out-of-sample test: first half vs second half of the cache
@@ -491,6 +494,12 @@ if __name__ == "__main__":
     flags = [a for a in sys.argv[1:] if a.startswith("--")]
     opts = {f.split("=", 1)[0]: f.split("=", 1)[1] for f in flags if "=" in f and not f.startswith("--set=")}
     sets = [f[len("--set="):] for f in flags if f.startswith("--set=")]
+    if "--behaviour" in flags:
+        if args != ["split"] or set(flags) - {"--offline", "--behaviour"}:
+            raise SystemExit("--behaviour requires split with default settings")
+        from behaviour import main
+        main()
+        sys.exit(0)
     known = {"--offline", "--trace", "--research"} | {"--from", "--to"}
     bad = [f for f in flags if f.split("=", 1)[0] not in known and not f.startswith("--set=")]
     if "--research" in flags and (args != ["split"] or set(flags) - {"--offline", "--research"}):

@@ -128,3 +128,42 @@ Reports are regenerated under ignored `bt_trace/research/`.
   Rolling windows require entry and exit inside the window. `robustness.csv`
   includes 5,000 seeded resamples of contiguous seven-day groups with
   replacement, including quiet groups, and concentration checks.
+
+## Behaviour profiles and conditional replays
+
+Run `python backtest.py split --behaviour` from the activated venv. This
+offline command needs `split --trace` and `split --research` outputs from
+the same cache. It checks the candidate times, prices and completed P1
+baseline trades against the saved ledger. Use a fresh pair of outputs after
+any cache or strategy change. No live defaults or Telegram messages change.
+
+Files under `bt_trace/research/behaviour/`:
+
+- `daily.csv` contains one row per symbol at each UTC midnight with a closed
+  hour available. `thresholds.csv` contains that day's reference medians.
+  The signal uses the last midnight at or before the **opening** of its
+  trigger candle. Example: a 00:00 UTC close uses the previous day's 00:00
+  snapshot. Profiles can be nearly 24 hours old. Short histories or missing
+  features stay unknown. Returns, ratios and wick shares are fractions.
+- `entries.csv` records the original completed P1 short outcomes and their
+  groups. `groups.csv` compares each characteristic separately. High means
+  at least the daily median among symbols with $15M prior-day turnover
+  and the feature present (minimum 10). Age is split at 180 days.
+- `tests.csv` compares each preselected conditional replay with the same
+  baseline, and tests the complementary group separately. Each run starts
+  with the original pre-cooldown queue and replays cooldowns chronologically.
+  Unknown feature values retain the original rule. `changes.csv` includes
+  displaced trades and any downstream differences, even outside the group.
+  `lower99` and `upper99` are percentiles of 10,000 paired resamples of
+  seven-day blocks, in incremental total R. Quiet weeks are included.
+- `missed.csv` groups rejected short coin-hours by stage and behaviour.
+  It requires 72 observed bars. A drop of three hourly ATR from the trigger
+  close is a movement label. Starts overlap and are not simulated profits.
+
+Feature definitions are in [the behaviour report](docs/Behaviour_Study.md).
+No new rule is enabled by running the report.
+
+`comparisons.csv` reports the baseline high-minus-low differences with
+weekly resampling, within-symbol and simultaneous-entry comparisons, and
+differences after subtracting the matched controls from `split --research`.
+It is descriptive and does not select strategies.
