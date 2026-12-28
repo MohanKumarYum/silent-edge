@@ -283,3 +283,47 @@ P1 mean rose from +0.1195R to +0.1357R, +7.06R from 31 additions,
 +5.01R. P2's 28 additions lost 3.90R and increased drawdown by 4.6R.
 No baseline trades displaced or changed in either period. Do not retune the
 threshold against P2. Experiment only, no code or cache changes.
+
+## Follow-up test plan (28 Dec 2026)
+
+Owner authorised sequential experiments and the previously recommended alert
+bug fixes. No live strategy changes. Hold the current shorts-only baseline
+fixed for each experiment. Do not combine settings or search P2.
+
+1. Short A late impulse: 3.0 to 3.6 ATR, the same preselected 20% band.
+   Run offline split with the pullback experiment's P1 checkpoint and criteria.
+   Require higher mean and total net R, plus positive incremental R removing
+   the single best incremental day, in both periods.
+2. Long A only, offline: compare original gated candidates with one extra
+   closed hourly candle. The close must be above the trigger close, with
+   neither original stop nor TP1 touched. Retain existing targets and stop.
+   Recheck max stop fraction, minimum TP2 R and blended R at confirmation.
+   Use the following hourly open with regular costs, chronological cooldowns
+   from confirmation, and no fills across a missing hour. Other gates refer
+   to the original trigger. Exclude trades exiting beyond each period.
+   Require total and average net R to be positive and improve on original
+   long A, with positive net excluding the best UTC entry day, before P2.
+3. Correct reproducible Telegram and card defects separately from experiments.
+   Do not enable a new class of notifications, change grades, introduce
+   new cooldown triggers, place orders, restart the paper scanner or push.
+
+### Short A late impulse rejected in P1
+
+`python backtest.py split --set=late_impulse_atr=3.6` via the checkpointed
+offline split runner. 244 vs 177 trades, +31.7R vs +22.8R, 54.5% vs 55.9%
+wins. Drawdown worsened from 22.9R to 28.9R. Excluding the same boundary
+trade in each run, mean rose from +0.1195R to +0.1233R. All existing
+trades matched. 67 extra fills added 8.93R, but seven entries at 10:00 UTC
+on 10 March 2025 alone added 12.52R. Without that day the increment was
+-3.59R. Failed the predeclared concentration test. No P2 run. Keep 3.0.
+
+### Long A follow-through rejected in P1
+
+The existing split windows and scan_signals generated 215 long A candidates
+before cooldown. 20 touched stop or TP1 during the confirmation hour, 114
+others lacked follow-through, 62 more failed the rechecked risk limits.
+19 qualified across 17 UTC entry days. Confirmed trades returned -4.51R,
+-0.24R per trade, 42.1% wins, -7.46R without the best day. Original long A
+returned -40.35R over 185 trades, -0.22R each with 40.0% wins. Fewer fills
+explain the smaller total loss. No P2 run. Longs remain off. The local
+research script is saved under ignored bt_trace/long_confirmation.py.
