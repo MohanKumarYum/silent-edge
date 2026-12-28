@@ -255,3 +255,31 @@ once on Period 2 only if justified. No threshold or timing edits made.
   including 10 known differences, 60x60 parity passed 13/13. Five-minute
   fill audit covered 18 of 66 nine-month trades, same +9.11R, no ambiguous
   bars. No cache refresh, live DB write, scanner restart or remote push.
+
+## Short Setup A pullback-depth experiment (28 Dec 2026)
+
+Owner approved investigating short pullback depth first. Test only
+`pullback_max_drawdown_atr=3.0` versus 2.5, the upper edge of the previously
+defined 20% near-miss band. No threshold search. Longs remain disabled.
+Use the existing offline split runner with a checkpoint between periods.
+Equivalent CLI: `python backtest.py split --set=pullback_max_drawdown_atr=3.0`.
+Require higher total and mean net R and a positive incremental total excluding
+the strongest incremental UTC entry day. For this decision exclude outcomes
+after each period end. Review drawdown, concentration and displaced trades.
+No config change in the working tree.
+
+**Rejected. Keep 2.5.** The single Period 2 confirmation failed.
+
+| Split | Setting | Trades | Mean R | Net R | Max drawdown | Longest losing streak |
+|---|---:|---:|---:|---:|---:|---:|
+| P1 | 2.5 | 177 | +0.13 | +22.8 | 22.9R | 9 |
+| P1 | 3.0 | 208 | +0.14 | +29.8 | 20.3R | 10 |
+| P2 | 2.5 | 103 | +0.06 | +6.2 | 15.2R | 11 |
+| P2 | 3.0 | 131 | +0.02 | +2.3 | 19.8R | 10 |
+
+Ordinary split totals above. Excluding the common short exiting after P1,
+P1 mean rose from +0.1195R to +0.1357R, +7.06R from 31 additions,
++4.77R excluding the best incremental day. Four AVAX trades accounted for
++5.01R. P2's 28 additions lost 3.90R and increased drawdown by 4.6R.
+No baseline trades displaced or changed in either period. Do not retune the
+threshold against P2. Experiment only, no code or cache changes.
