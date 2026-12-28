@@ -473,3 +473,34 @@ mirror output retained the same ten differences, live replay matched
 13/13, and the 18 trades with five-minute coverage matched at +9.11R.
 The standard split matched all 280 trade identities and outputs
 (P1 177 +0.13R, P2 103 +0.06R).
+
+### Forward observation · 28 December 2026
+
+Freeze the [behaviour study](docs/Behaviour_Study.md) wick definition.
+Use the UTC midnight at or before the trigger candle's **open**. Require
+721 consecutive hourly bars, measure the last 720. High includes equality
+with the same-day median among at least ten peers with prior-day turnover
+of at least 15M USDT. Require 95% coverage of eligible listed contracts
+old enough for the window. This is a data quality check for tagging only.
+A collection error retries after 15 minutes. Alerts continue without tags
+or with unknown values when necessary.
+
+Precommitted descriptive checkpoint, chosen before any delivered shorts
+in the local DB: first chronological prefix meeting 30 classified alerts,
+10 distinct coins and 8 distinct ISO weeks **per group**. Use all delivered
+shorts with known group in that prefix, independent of Telegram choices.
+Report net and mean R overall and by BTC regime. No repeat tuning or
+automatic rule promotion. Eight hours is the maximum permitted gap between
+funding observations. Shorter missing settlements can still go undetected.
+
+Validation: five unit tests cover continuity, cutoff, peers, public client
+arguments, incomplete snapshots, checkpoint and outcome maturity. Cached
+collection yielded 496/497 eligible profiles with 31 liquid peers and
+53.076% median. Every fifteenth symbol matched the historical calculation.
+A temporary SQLite replay of 62 synthetic alerts stopped at signal 60.
+The live DB was opened read-only. No scanner restart or data refresh.
+
+Regression checks passed offline (connectivity skipped, smoke zero trades).
+Look-ahead passed, mirror output unchanged, live replay matched 13/13.
+Five-minute coverage 18/66 with +9.11R on both resolutions. Standard
+split output byte-identical to baseline (177 +0.13R, 103 +0.06R).

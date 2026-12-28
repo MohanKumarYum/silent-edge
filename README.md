@@ -167,3 +167,35 @@ No new rule is enabled by running the report.
 weekly resampling, within-symbol and simultaneous-entry comparisons, and
 differences after subtracting the matched controls from `split --research`.
 It is descriptive and does not select strategies.
+
+### Forward wick study
+
+On the next normal start of `caffeinate -i python live.py`, a background
+thread collects one public Bybit hourly history per eligible USDT perpetual
+(roughly 500 requests daily, spaced at least 250 ms apart). It runs at
+startup and shortly after UTC midnight. It can also fetch yesterday's
+snapshot during the first UTC hour. Daily files under `bt_trace/forward/`
+are reused after restarts. This does not refresh `bt_data/`.
+
+Each signal's existing SQLite snapshot includes `wick_v1` with the trigger
+close, UTC cutoff, wick share, median, peer count and group. Missing
+coverage, including during startup, gives unknown. No retrospective
+classification. No effect on selection, Telegram cards or decisions.
+
+Run `python wick_forward.py` from the project venv for offline status.
+It reads DB_PATH (default silent-edge.db) in read-only mode. No scanner
+restart is needed to read a report. An already running older scanner
+continues to log untagged signals until its next normal restart.
+
+The first checkpoint ends when **each** group has at least 30 delivered
+short alerts across 10 symbols and 8 UTC ISO weeks. The report counts
+unknown and older untagged alerts separately. It withholds returns until
+all enrolled alerts have model outcomes. Scoring needs a manually updated
+offline cache covering 72 closed hours from each trigger and funding
+settlements bracketing that period. Missing data or invalid model entries
+can leave the report pending indefinitely. No automatic download.
+
+Results use the backtest model, including costs and the opening price of
+the hour following the trigger candle. This price can precede actual
+Telegram delivery. The report includes ignored alerts and excludes
+undelivered ones. It measures model returns, independent of user fills.

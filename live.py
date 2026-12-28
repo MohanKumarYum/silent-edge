@@ -1,4 +1,5 @@
 import os, re, time, threading
+import wick_forward
 from datetime import datetime, timezone
 from config import Config
 from models import Snapshot
@@ -17,6 +18,7 @@ class Scanner:
     def __init__(self, cfg, client, db, tg):
         self.cfg, self.client, self.db, self.tg = cfg, client, db, tg
         self.cache = {}
+        self.wick_books = {}
         self.watch_buf = []
         self.watch_seen = {}
         self.last_digest = 0
@@ -197,6 +199,12 @@ class Scanner:
                     continue
 
                 snapshot = {"btc": regime.label, "last": snap.last}
+                trigger = c1h[-1].ts + 3_600_000
+                try:
+                    book = self.wick_books.get(wick_forward.cutoff(trigger))
+                    snapshot["wick_v1"] = wick_forward.tag(book, sym, trigger)
+                except Exception as exc:
+                    print(f"[wick tracking] {exc}")
                 sid = self._db_insert_signal(sig, sig.gates, snapshot)
                 self._db_set_cooldown(sym, direction, sig.setup, sig.entry_ref)
                 try:
@@ -305,6 +313,7 @@ def main():
     client = BybitClient()
     tg = Telegram(token, alerts_chat, watch_chat)
     scanner = Scanner(cfg, client, db, tg)
+    threading.Thread(target=wick_forward.watch, args=(scanner.wick_books,), daemon=True).start()
     threading.Thread(target=tg.poll, args=(scanner.on_callback,), daemon=True).start()
     print("scanner running...")
     scanner.run()

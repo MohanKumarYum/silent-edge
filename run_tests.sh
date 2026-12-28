@@ -12,6 +12,7 @@ python test_alerts.py
 python test_gate_snapshots.py
 python test_research.py
 python test_behaviour.py
+python test_wick_forward.py
 echo ""
 if [[ "${OFFLINE:-0}" == 1 ]]; then
     echo "=== offline mode, skipping Bybit connectivity ==="
