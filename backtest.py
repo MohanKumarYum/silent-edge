@@ -268,7 +268,7 @@ def qualify_signal(sig, c1s, rs, reg_label, data, cfg, trace=None):
     return True
 
 
-def apply_cooldown_and_simulate(gated, c1h_all, funding_all, cfg, trace=None):
+def apply_cooldown_and_simulate(gated, c1h_all, funding_all, cfg, trace=None, *, simulation=None):
     """Simulate signals in time order with the live scanner's cooldown rules.
 
     Live (live.py _cooldown_ok) suppresses a repeat alert for the same symbol,
@@ -291,7 +291,7 @@ def apply_cooldown_and_simulate(gated, c1h_all, funding_all, cfg, trace=None):
                 if trace:
                     trace.repeat(sig, st)
                 continue
-        tr = simulate(c1h_all[sym], i, sig, funding_all.get(sym, []))
+        tr = simulate(c1h_all[sym], i, sig, funding_all.get(sym, []), **(simulation or {}))
         st = {"fire_ts": now, "price": sig.entry_ref, "stop_ts": (st or {}).get("stop_ts")}
         if trace:
             trace.outcome(sig, tr)
@@ -302,16 +302,20 @@ def apply_cooldown_and_simulate(gated, c1h_all, funding_all, cfg, trace=None):
         state[key] = st
     return trades
 
-def simulate(c1h, entry_idx, sig, funding=(), max_bars=72, bar_ms=HOUR):
+def simulate(c1h, entry_idx, sig, funding=(), max_bars=72, bar_ms=HOUR, *,
+             partial=0.5, move_to_entry=True, trail=None, fee=FEE, slip=SLIP):
     """Hourly-bar trade simulation: half off at TP1 then stop to breakeven, rest at TP2,
     stop or a time exit after max_bars bars (72 hourly bars by default). If one bar touches stop and target, the stop is assumed
     first (conservative). Costs: taker fee on every fill, slippage on market fills, and
     funding paid (longs) or received (shorts) at each settlement while the trade is open."""
+    # Keyword-only overrides are restricted to offline research.
+    if not 0 < partial < 1:
+        raise ValueError("partial must be between 0 and 1")
     if entry_idx + 1 >= len(c1h):
         return None
     long = sig.direction == "long"
     eb = c1h[entry_idx + 1]
-    entry = eb.open * (1 + SLIP if long else 1 - SLIP)
+    entry = eb.open * (1 + slip if long else 1 - slip)
     stop, tp1, tp2 = sig.stop, sig.tp1, sig.tp2
     risk = (entry - stop) if long else (stop - entry)
     if risk <= 0:
@@ -323,17 +327,21 @@ def simulate(c1h, entry_idx, sig, funding=(), max_bars=72, bar_ms=HOUR):
     for j in range(entry_idx + 1, min(len(c1h), entry_idx + 1 + max_bars)):
         bar = c1h[j]
         exit_bar = j
+        if tp1_hit and trail:
+            stop = trail(c1h, j, stop, long)
         hit_stop = bar.low <= stop if long else bar.high >= stop
         if hit_stop:
-            exit_p = stop * (1 - SLIP) if long else stop * (1 + SLIP)
+            exit_p = stop * (1 - slip) if long else stop * (1 + slip)
             stopped = True
             break
         hit_tp1 = bar.high >= tp1 if long else bar.low <= tp1
         if not tp1_hit and hit_tp1:
-            realized += 0.5 * gain(tp1)
-            fills.append((0.5, tp1))
-            remaining = 0.5
-            tp1_hit, just_tp1, tp1_bar, stop = True, True, j, entry
+            realized += partial * gain(tp1)
+            fills.append((partial, tp1))
+            remaining = 1 - partial
+            tp1_hit, just_tp1, tp1_bar = True, True, j
+            if move_to_entry:
+                stop = entry
             continue
         hit_tp2 = bar.high >= tp2 if long else bar.low <= tp2
         if tp1_hit and not just_tp1 and hit_tp2:
@@ -345,20 +353,20 @@ def simulate(c1h, entry_idx, sig, funding=(), max_bars=72, bar_ms=HOUR):
         exit_p = c1h[exit_bar].close
     realized += remaining * gain(exit_p)
     fills.append((remaining, exit_p))
-    fees_r = sum(q * FEE * p for q, p in fills) / risk
+    fees_r = sum(q * fee * p for q, p in fills) / risk
     # funding settlements between the entry fill and the end of the exit bar
     t0, t1 = eb.ts, c1h[exit_bar].ts + bar_ms
     tp1_t = c1h[tp1_bar].ts + bar_ms if tp1_bar is not None else None
     funding_r = 0.0
     for ts, rate in funding:
         if t0 < ts <= t1:
-            frac = 0.5 if (tp1_t is not None and ts >= tp1_t) else 1.0
+            frac = remaining if (tp1_t is not None and ts >= tp1_t) else 1.0
             funding_r += (-rate if long else rate) * frac * entry / risk
     return {"symbol": sig.symbol, "direction": sig.direction,
             "setup": sig.setup, "grade": sig.grade or "?",
             "rr": sig.rr, "r": realized - fees_r + funding_r,
             "r_gross": realized, "fees_r": fees_r, "funding_r": funding_r,
-            "tp1_hit": tp1_hit, "be": tp1_hit, "stopped": stopped,
+            "tp1_hit": tp1_hit, "be": tp1_hit and move_to_entry, "stopped": stopped,
             "exit_reason": exit_reason, "entry_ts": eb.ts, "exit_ts": t1, "signal": sig}
 
 def risk_stats(trades):
@@ -416,7 +424,7 @@ def report(trades):
             print(f"  setup {s}: n={len(sub)} "
                   f"exp={sum(t['r'] for t in sub)/len(sub):.2f}R")
 
-def split_test(cfg=None, trace=False):
+def split_test(cfg=None, trace=False, research=False):
     """Out-of-sample check: backtest the first and second half of the cached history
     separately with the same settings. Decide changes on the first half only, then
     confirm once on the second half."""
@@ -429,6 +437,9 @@ def split_test(cfg=None, trace=False):
     mid = first + (end - first) // 2
     day = lambda ms: datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
     data = prepare(offline=True, start_ms=first)
+    if research:
+        from research import study
+        return study(data, first, mid)
     out = {}
     for label, a, b in (("PERIOD 1 (decide here)", first, mid), ("PERIOD 2 (confirm here)", mid, end)):
         print(f"\n=== {label}: {day(a)} to {day(b)} ===")
@@ -466,6 +477,7 @@ USAGE = """usage:
   python backtest.py download [months]   fill/top up bt_data/ (crypto USDT perps trading now), no backtest
   python backtest.py [months]            top up the cache, then backtest
   python backtest.py [months] --offline  backtest from bt_data/ only, no network
+  python backtest.py split --research    offline short diagnostics on Period 1 only
   python backtest.py split --trace       write both diagnostic directions to bt_trace/
   python backtest.py split               out-of-sample test: first half vs second half of the cache
 options (offline runs and split):
@@ -479,8 +491,10 @@ if __name__ == "__main__":
     flags = [a for a in sys.argv[1:] if a.startswith("--")]
     opts = {f.split("=", 1)[0]: f.split("=", 1)[1] for f in flags if "=" in f and not f.startswith("--set=")}
     sets = [f[len("--set="):] for f in flags if f.startswith("--set=")]
-    known = {"--offline", "--trace"} | {"--from", "--to"}
+    known = {"--offline", "--trace", "--research"} | {"--from", "--to"}
     bad = [f for f in flags if f.split("=", 1)[0] not in known and not f.startswith("--set=")]
+    if "--research" in flags and (args != ["split"] or set(flags) - {"--offline", "--research"}):
+        raise SystemExit("--research requires split with default settings")
     if "--trace" in flags and args != ["split"]:
         raise SystemExit("--trace requires split")
     if bad or (args and args[0] in ("-h", "help")):
@@ -488,7 +502,7 @@ if __name__ == "__main__":
     if args and args[0] == "download":
         download(int(args[1]) if len(args) > 1 else 6)
     elif args and args[0] == "split":
-        split_test(_parse_cfg(sets), "--trace" in flags)
+        split_test(_parse_cfg(sets), "--trace" in flags, "--research" in flags)
     elif "--from" in opts:
         run(offline=True, start_ms=_ms(opts["--from"]),
             end_ms=_ms(opts["--to"]) if "--to" in opts else None, cfg=_parse_cfg(sets))

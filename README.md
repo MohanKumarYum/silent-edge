@@ -80,3 +80,51 @@ split to finish before generating reports.
   the net change to a portfolio. No replay alters the ordinary signal list.
 
 Use only Period 1 for investigation. Period 2 has no near-miss replay or tuning reports.
+
+## Period 1 short research
+
+    source .venv/bin/activate
+    python backtest.py split --research
+
+This opt-in command uses only cached data. It runs the short baseline and
+single-change comparisons for the first split window. No Telegram, live
+database, changes to defaults or Period 2 strategy evaluation are involved.
+Reports are regenerated under ignored `bt_trace/research/`.
+
+- `p1_candidates.jsonl` stores pre-cooldown baseline signals and changes.
+  Shared detection saves repeated scans. A setup variant replays its first
+  failed check and still has to pass every remaining check. Setup A keeps
+  priority over B. The scanner tests turnover down to $10M, not zero.
+  Each scenario gets an independent cooldown and cost simulation.
+- `scenarios.csv` compares filled trades that exited by the split. Positive
+  deltas mean gains versus baseline. Columns delta_q1 through delta_q4 use
+  four equal periods by signal time. Changed days count UTC entry dates.
+  The screen and limitations are in AUDIT.md. `trades.csv` is the trade ledger.
+- `B_prior_map` uses the last four-hour map already closed at the beginning
+  of the trigger hour. `B_min_6` permits 6–20 four-hour candles.
+  `B_without_coil_range` uses 12 bars if no standard coil fits. Removing A's
+  sweep condition uses the extreme across the three candidate bars for the
+  stop. It can include candles with no sweep. A volume waiver retains the
+  requirement for a valid positive volume ratio.
+- `excursions.csv` measures favourable and adverse extremes in initial R.
+  Complete bars exclude the exit hour. Including it can count prices after
+  the exit. Neither metric recovers the intrabar sequence.
+- Exit scenarios vary one of the first-target fraction, holding deadline,
+  or post-TP1 stop policy. The swing trail uses a pivot with two closed bars
+  on either side, ratchets only tighter and starts from the original stop.
+  Fee and slippage stress rows are sensitivity checks only.
+- `benchmark.csv` and `matched.csv` compare the same short stop percentage
+  and target multiples on alternative eligible coin-hours. Controls preserve
+  the turnover, listing, OI, funding, BTC regime and relative weakness gates.
+  They do not require a setup or simulate a portfolio cooldown. Compare
+  different coins at the same hour, then the same coin in the same 30-day
+  block, with and without exact BTC state matching. Require 72 hours of
+  follow-up. Exclude actual selected coin-hours. Draw one peer per trade
+  independently with replacement in each of 2,000 seeded simulations.
+  Matched subsets can differ. Ranges describe the controls, not confidence
+  intervals for future earnings.
+- `blocks.csv` and `rolling.csv` describe fixed rules over four time blocks
+  and overlapping 60-day windows stepped by 30 days. There is no refitting.
+  Rolling windows require entry and exit inside the window. `robustness.csv`
+  includes 5,000 seeded resamples of contiguous seven-day groups with
+  replacement, including quiet groups, and concentration checks.

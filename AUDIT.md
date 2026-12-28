@@ -366,3 +366,63 @@ settings reproduced identical printed output and all 280 baseline records
 P1 177 shorts +0.13R mean, P2 103 +0.06R. Five-minute replay covered
 18 of 66 trades in the nine-month run, +9.11R on both resolutions with
 no ambiguous bars or changes above 0.05R.
+
+## Period 1 diagnostics plan (28 Dec, after 21fc761)
+
+Run a shared offline scan, varying one condition per scenario. Primary checks:
+remove individual gates, test the previous 4H map for coincident B triggers,
+measure in-trade excursions, compare against same-hour eligible coins, screen
+exit choices, then check temporal and cost sensitivity. All comparisons keep
+the original 2.5 pullback and 3.0 impulse limits unless explicitly ablated.
+An exploratory candidate must raise net total and mean R, avoid higher max
+drawdown, improve at least 3 of 4 equal time blocks, and retain a positive
+increment excluding the best UTC day. Require at least 30 changed trades
+on 20 entry days. Select at most one survivor for a single P2 comparison,
+ranked by incremental net R excluding the best day. No P2 tuning. No live
+changes. Rules deliberately disabled for diagnosis are not proposals to
+remove risk protections in production.
+
+### Candidate locked before confirmation
+
+Of the scenarios passing the P1 screen, lowering turnover from $15M to
+$10M ($22.5M to $15M weekends) led on incremental R excluding the best day
+(+9.87R), ahead of the confirmed-pivot trail (+2.30R) and holding the
+initial stop (+1.81R). Only the $10M floor goes to P2. Run exactly one
+standard split with --set=min_turnover_24h_usd=10000000, using the same
+comparison screen, no further tuning. Keep production unchanged.
+
+### Research implementation and checks
+
+Run `python backtest.py split --research` from the activated venv.
+See [the diagnostic report](docs/Short_Research.md) and README for the
+37 rows (baseline, 33 variants and three cost stresses). The optional
+research path does not send messages or write to the scanner database.
+Only this run's turnover winner received separate P2 confirmation.
+
+- All 176 completed P1 baseline results matched individually, excluding
+  the single cross-boundary SANDUSDT fill. The ordinary split reproduced
+  the printed baseline plus all 280 trade keys, exit timestamps and net R.
+- A targeted eight-day comparison against ten direct scans matched on
+  symbol, index, timestamp, setup, entry, stop, targets and grade.
+- Offline suite passed, including eight research tests. Connectivity skipped,
+  BTC/ETH smoke returned zero fills. Lookahead identical at three cutoffs,
+  mirror byte-identical to 3aaf10a (ten known differences), 60×60 replay
+  13/13, 5m fills +9.11R on both resolutions for 18 covered trades out of 66.
+- Synthetic tests reproduce the simultaneous 4H/1H breakout obstruction
+  in both directions. Using the prior map added just one short in P1.
+  Any change to the reference window still needs owner review.
+- Same-hour comparison points toward selection contributing. Substantial
+  timing uncertainty and a weekly resampling interval crossing zero remain.
+  Unseen paper data is important given repeated use of the historical split.
+
+### Confirmation failed, retain the $15M / $22.5M floors
+
+Standard split with `--set=min_turnover_24h_usd=10000000` once. P1 printed
+226 entries +38.0R including two outcomes after the cutoff. The 224
+completed P1 outcomes matched the research variant individually. P2 had
+130 trades versus 103, total +7.25R versus +6.22R, drawdown 12.47R versus
+15.2R. Mean fell to +0.0558R from +0.0604R. Only one of four blocks
+improved. The +1.03R increment became −0.77R without the best day.
+29 changed outcomes across 25 days. No retuning or other P2 experiments.
+See docs/Short_Research.md and local bt_trace/research/confirmation.csv.
+No live scanner restart, strategy changes, cache refresh or push.
