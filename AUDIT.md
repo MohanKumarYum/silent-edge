@@ -72,7 +72,7 @@ Decisions taken: longs off (`trade_longs = False`), reclaim close top 70%. Setup
 0. **Risk sizing: decided, no cap.** The owner takes or skips each alert in Telegram and accepts the drawdowns above; no limit on open trades in code.
 
 1. **Live vs backtest replay: done.** `python audit_live_parity.py [coins] [days]` drives `live.Scanner.scan_once()` hour by hour with a replay client serving cached data as of each scan, and compares every alert with `backtest.scan_signals`. 60 coins, 60 days: 13 signals each side, identical prices and grades: PASS. Cooldowns are disabled in this comparison. Known gap: live requests 1h open interest, the cache has 4h; both sides use 4h in the replay.
-2. **Rejection funnel implemented, full trace verification in progress.**
+2. **Rejection funnel implemented and verified.**
    Run `python backtest.py split --trace`, then `python funnel_report.py`.
    README describes the CSV schemas, denominator, censoring and counterfactual scope.
    Offline tests, lookahead and 60x60 replay passed. Mirror output including all
@@ -116,7 +116,7 @@ Decisions taken: longs off (`trade_longs = False`), reclaim close top 70%. Setup
 
    *Guardrail.* Change at most one rule at a time, decide on PERIOD 1, confirm once on
    PERIOD 2, and keep only what holds in both. A rule that only helps one period is noise.
-3. **Why longs fail.** Use the funnel and missed-move reports above. Investigate on PERIOD 1 only (entry timing, regime filter letting longs through, late-impulse/extension rules, target placement), confirm on PERIOD 2.
+3. **Long analysis complete for Period 1.** See findings below. Discuss before any experiment.
 4. **Gate tests on real data.** Liquidity, crowding and regime gates have only been checked by reading; add tests with recorded real snapshots.
 5. **Live plumbing.** Fixed: `live.py` now loads `.env` and accepts `TELEGRAM_*` or `TG_*` names (`test_telegram_settings_accept_both_names`). Still open: no live callback invokes mark_stop. The backtest applies post-loss cooldown automatically.
 6. **Paper trading.** Paper alerts started Dec 2026 (`caffeinate -i python live.py`); every alert is stored in `silent-edge.db`. Run live alerts with no money for 2-4 weeks and compare every alert with what the backtest says for the same bars. Then trade the smallest size first.
@@ -143,7 +143,7 @@ Gaps between the design and silent-edge today, to review one by one with the spl
 | Ranking / caps | score 0-100, fire >= 70, max 2 per scan / 5 per day, cluster and market-wide limits | none; grade A/A+ only (owner decided: no caps) |
 | Cooldowns | 24h per symbol, 48h after a stop | 6h unless price moved 1.5x ATR(4H), 12h after a stop |
 | Cards / health | "Valid: 2h" line, daily health message 08:00 Sydney, Telegram commands | alert card with Take/Ignore only |
-| Near misses | score 60-69 logged to the paper log | not logged (see the rejection funnel item) |
+| Near misses | score 60-69 logged to the paper log | offline single-check replay in period1_near.csv, no live score log |
 
 ## Known modelling choices (not bugs)
 
@@ -166,3 +166,92 @@ retains flipped long wording/prices, current price is the trigger close, Telegra
 success and callback chat/duplicates aren't validated, watch path requires longs.
 No live caller of DB.mark_stop exists. Replay bypasses cooldowns and uses 4H OI.
 No live changes or strategy edits. Owner chose funnel first.
+
+## Period 1 diagnostic findings (28 Dec 2026)
+
+No rule changes. Diagnostic longs are hypothetical. Live and ordinary split remain
+shorts-only. No tuning or long-outcome analysis on Period 2.
+
+### What passed
+
+| Period 1 stage | Long | Short |
+|---|---:|---:|
+| Symbol-hours after history warm-up, before turnover | 2,903,339 | 2,903,339 |
+| Turnover floor | 592,305 | 592,305 |
+| History and regime available | 581,380 | 581,380 |
+| BTC direction allowed | 470,777 | 568,406 |
+| Relative strength / weakness | 426,084 | 368,303 |
+| Either setup | 303 | 276 |
+| Full liquidity | 216 | 200 |
+| Crowding and grade | 216 | 195 |
+| After cooldown | 186 | 177 |
+
+The setup stage retains about 0.07% in both directions. A first fails trend
+173,242 times for longs. B fails coil range 414,777 times for longs, 358,130
+for shorts. Only one long and four shorts from B reached simulation.
+Do not infer profitability from that sample. B is tried only if A fails.
+
+The missed-move report has 302,253 long and 330,669 short rejected starts
+including partial windows. Among starts with 72 observed bars, 176,977 long
+and 181,281 short starts reached 3 hourly ATR within 24h. These are overlapping
+observations, often from the same move, and include rejections before full
+liquidity checks. They do not count independent opportunities or wins.
+
+### Long losses
+
+* Longs lost 40.77R across 186 trades (-0.219R each), including 30.96R of
+  losses before fees and funding. Setup A accounts for 185 of the 186.
+  Longs lost in 10 of 11 UTC entry months with trades.
+* 111 longs stopped before TP1. 69 stopped in the first four hours, compared
+  with 36 of 176 fully observed shorts. TP1 was reached by 74/186 longs and
+  96/176 shorts. Among long stops, just 27 first reached +3 ATR from the
+  trigger close after the stop within 72 hours. This does not establish that
+  a different stop or later entry would help.
+* Chop accounted for -24.98R on 45 longs. At 2025-07-22 02:00 UTC, 19 chop
+  signals lost 19.65R together and 18 stopped within four hours. Excluding
+  that hour still leaves -21.12R overall. Bull lost 6.38R on 67 longs and
+  bull_weak lost 9.41R on 74. Excluding all chop still leaves -15.78R.
+  No caps added. Hourly clusters make independent-trade assumptions unsafe.
+* Signal-level median TP1 distance was 1.77 hourly ATR for longs and 2.49
+  for shorts. Longs failing to reach TP1 had a median distance of 2.15 ATR
+  versus 1.54 for those reaching it. These are descriptive comparisons.
+  Recreate from detector outputs at each trade timestamp using the last 99
+  closed hourly and 199 closed four-hour bars, abs(tp1-entry_ref)/atr1.
+* Diagnostic replays within 20% of one failed setup threshold did not support
+  loosening long A volume (108 extra fills, -18.49R), late impulse (66, -5.58R)
+  or pullback depth (22, -5.03R). Short A volume misses also lost (78, -19.54R).
+  Extra fills are scenario-specific and cannot be summed across scenarios.
+
+Local files: bt_trace/funnel.csv, reasons.csv, groups.csv, missed_moves.csv,
+period1_near.csv and near_summary.csv. A local one-off entry_review.csv contains
+the 362 fully observed P1 trade rows and reconstructed target distances.
+One short exits after the split. Its outcome is censored in diagnostic reports,
+but included in the unchanged reference backtest. This explains 176 vs 177.
+
+### Discussion before any experiment
+
+Keep longs disabled. First proposed experiment, subject to owner approval:
+require one closed hour of follow-through for Setup A longs before entry.
+Define the confirmation, invalidation and fill timing before testing, then
+use a single Period 1 split comparison including costs and losses by entry
+hour. Check whether any benefit survives removing the July cluster. Confirm
+once on Period 2 only if justified. No threshold or timing edits made.
+
+### Verification record
+
+* Ordinary offline split before vs after edits: identical console output.
+  P1 177 shorts +0.13R, P2 103 shorts +0.06R. Traced run matched all 280
+  short entry keys (symbol, close timestamp, direction, setup) and all 279
+  uncensored exit timestamps and net R values. Downstream gate counts and
+  printed short trade summaries match. Trace raw counts include both sides.
+* The long trace job started before final cleanup of the shared qualification
+  helper and scanned-symbol counter. Its coin count used the actual weekend
+  floor (418/436), whereas normal output counts symbols reaching the weekday
+  floor (425/442). The committed code preserves the ordinary counter. The
+  final code also reproduced the 19-long cluster in a focused 20-symbol replay.
+* OFFLINE=1 bash run_tests.sh passed including 4 funnel tests. The two-coin
+  offline smoke returned no trades. Live connectivity skipped per offline
+  constraint. Lookahead passed all three cutoffs, mirror identical to 3aaf10a
+  including 10 known differences, 60x60 parity passed 13/13. Five-minute
+  fill audit covered 18 of 66 nine-month trades, same +9.11R, no ambiguous
+  bars. No cache refresh, live DB write, scanner restart or remote push.
