@@ -199,3 +199,8 @@ Results use the backtest model, including costs and the opening price of
 the hour following the trigger candle. This price can precede actual
 Telegram delivery. The report includes ignored alerts and excludes
 undelivered ones. It measures model returns, independent of user fills.
+
+### Breakout timing research
+
+Run `python backtest.py split --breakouts` offline to compare seven Period 1
+entry variants with 24-hour marks. See [methods and results](docs/Breakout_Study.md).

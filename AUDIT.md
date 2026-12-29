@@ -504,3 +504,36 @@ Regression checks passed offline (connectivity skipped, smoke zero trades).
 Look-ahead passed, mirror output unchanged, live replay matched 13/13.
 Five-minute coverage 18/66 with +9.11R on both resolutions. Standard
 split output byte-identical to baseline (177 +0.13R, 103 +0.06R).
+
+## Breakout follow-through plan · 30 December 2026
+
+Offline P1 diagnostics only. Compare a failed daily push (new high,
+close below breakout close) immediately, then first 4h close below
+preceding low within 24h, then first 1h close below preceding low in
+the next 4h. Separate long comparisons: daily breakout vs upper wick
+at most 10% of range, 4h breakout vs first next-four-hour retest of
+the broken high with an hourly close back above. Require $15M trailing
+24h turnover at the initial decision, one observation per symbol per
+variant per 24h holding window, next open to 24h close. Apply project
+fees, slippage and funding. Check 30-day wick share at original trigger
+and preceding 20-bar range normalisation. Require positive net average
+in both halves, at least three positive quarters, 30 samples on 20 days,
+positive excluding best day and coin and at double friction before
+considering a separate risk-managed split test. No live or P2 experiment.
+
+### Results
+
+[Full study](docs/Breakout_Study.md). Run `python backtest.py split --breakouts`.
+Immediate daily short +0.585% net over 24h, after 4h confirmation +0.193%,
+after hourly confirmation −0.579%. All four long means negative. Immediate
+shorts below twice the previous 20-day average range warranted an additional
+risk check. The 6% cap removed 1,066 of 1,567 observations. Remaining 501
+averaged +0.130R per observation but −0.077R per equally weighted entry date.
+The narrower group also reversed under equal date weighting. Neither weekly
+interval excluded losses. Stop here. No experimental P2 or scanner change.
+
+Five new tests cover bar alignment, strict breakout, confirmation timing,
+costs and a later gap incorrectly excluding a complete observation (reproduced
+before correction). Offline suite passed, connectivity skipped and smoke zero
+trades. Look-ahead 9/8/22 matched. Mirror output byte-identical. Live parity
+13/13. Plain split output byte-identical (177 +0.13R, 103 +0.06R).
