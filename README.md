@@ -1,5 +1,8 @@
 # silent-edge — Bybit perp alert system
 
+> **Resume here · 30 Dec 2026** — [Session handoff](HANDOFF.md) · [Experiment decisions](docs/Experiments.md) · [Saved evidence](docs/results/2026-12-30/README.md)
+> Use the existing offline cache. Ask before downloading. Earlier plans below are historical where later results supersede them.
+
 ## Setup
     cp .env.example .env       # then fill in TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID
     pip install -r requirements.txt

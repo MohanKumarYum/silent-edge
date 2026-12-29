@@ -1,0 +1,25 @@
+=== PERIOD 1 (decide here): 2025-02-28 to 2026-01-28 ===
+coins liquid enough to scan: 425 of 499
+raw signals: 276 (liquid bars only)
+after gates: 195
+after cooldown: 177 trades
+risk: max drawdown=22.9R longest losing streak=9 most trades open at once=22
+costs per trade: gross=+0.17R fees=-0.04R funding=-0.002R
+  short: n=177 win=55.9% exp=+0.13R
+trades=177 hit_rate=55.9% expectancy=0.13R total=22.8R
+  A: n=177 win=55.9% exp=0.13R
+  setup A: n=173 exp=0.10R
+  setup B: n=4 exp=1.37R
+
+=== PERIOD 2 (confirm here): 2026-01-28 to 2026-12-27 ===
+coins liquid enough to scan: 442 of 499
+raw signals: 183 (liquid bars only)
+after gates: 115
+after cooldown: 103 trades
+risk: max drawdown=15.2R longest losing streak=11 most trades open at once=6
+costs per trade: gross=+0.11R fees=-0.05R funding=-0.004R
+  short: n=103 win=54.4% exp=+0.06R
+trades=103 hit_rate=54.4% expectancy=0.06R total=6.2R
+  A: n=103 win=54.4% exp=0.06R
+  setup A: n=102 exp=0.06R
+  setup B: n=1 exp=0.55R

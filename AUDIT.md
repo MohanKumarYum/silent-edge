@@ -1,5 +1,8 @@
 # silent-edge audit: status and plan (Dec 2026)
 
+> **Resume here · 30 Dec 2026** — [Session handoff](HANDOFF.md) · [Experiment decisions](docs/Experiments.md) · [Saved evidence](docs/results/2026-12-30/README.md)
+> Use the existing offline cache. Ask before downloading. Earlier plans below are historical where later results supersede them.
+
 > **For the next reviewer.** Before this code existed, the owner and an earlier AI session
 > wrote a design (`docs/AlertSystem_Design.md`) and a Phase 1 build spec
 > (`docs/AlertSystem_Phase1_Spec.md`). They are earlier thinking, not a description of this
@@ -658,3 +661,12 @@ routing. Simulated feed and mock delivery passed. No real sends.
 Offline suite passed with connectivity skipped. Look-ahead passed, mirror
 unchanged, live replay 13/13. Five-minute audit matched 18/66 covered at
 +9.11R. Plain split byte-identical (P1 177 +0.13R, P2 103 +0.06R).
+
+## Continuity checkpoint · 30 December 2026
+
+[Handoff](HANDOFF.md) supersedes the initial review queue. Design review,
+funnel, missed moves and long diagnosis have been completed. Six application
+commits after 1d9c3b8 are 4504cdf, 4ba499d, 7fc1ef2, dd658d9, 33a5b04 and
+2b6db0f. See the [decision index](docs/Experiments.md), [frozen outputs](docs/results/2026-12-30/README.md)
+and [supplemental analysis source](docs/Research_Methods.md). Documentation
+and evidence only. No live settings, credentials, cache or scanner changes.

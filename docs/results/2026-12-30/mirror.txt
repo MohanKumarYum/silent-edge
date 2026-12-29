@@ -1,0 +1,17 @@
+coins 25 bars/coin 2000
+  ('A', False, False) 49990
+  ('A', False, True) 1
+  ('A', True, False) 2
+  ('A', True, True) 7
+  ('B', False, False) 50000
+mismatches 10
+  ('SOLUSDT', 'A', 17402, 'price mismatch', 71.56692705895567, 71.513375)
+  ('SOLUSDT', 'A', 17403, 'long')
+  ('1000PEPEUSDT', 'A', 16682, 'long')
+  ('PUMPFUNUSDT', 'A', 12688, 'price mismatch', 0.002796711172875014, 0.0027918479999999996)
+  ('PUMPFUNUSDT', 'A', 12692, 'price mismatch', 0.0027370982756301015, 0.002732758)
+  ('LINKUSDT', 'A', 17842, 'price mismatch', 7.692711724006613, 7.6843465)
+  ('LINKUSDT', 'A', 17855, 'price mismatch', 7.657628643629961, 7.646259499999999)
+  ('LINKUSDT', 'A', 17858, 'price mismatch', 7.600470974412337, 7.5902235000000005)
+  ('INITUSDT', 'A', 12978, 'short-only')
+  ('INITUSDT', 'A', 13329, 'price mismatch', 0.12191353452933333, 0.12162518500000008)
