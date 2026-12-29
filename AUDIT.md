@@ -558,3 +558,28 @@ scanner/daily. Three timing tests passed with the offline suite (connectivity
 skipped). Look-ahead passed, mirror unchanged, live parity 13/13, five-minute
 fill audit matched 18/66 covered at +9.11R. Both plain split and timing
 split printed the identical baseline (P1 177 +0.13R, P2 103 +0.06R).
+
+## Pre-alert protocol · 30 December 2026
+
+Reconstruct the first blocking check at 4h, 2h and 1h before each completed
+P1 scanner short. Test a prospective sweep and rejection before volume
+confirmation using the existing A detector with only its volume rejection
+waived. Preserve other checks and run normal cooldown over the whole
+universe before labelling later alerts. Compare to default results and
+the prior A volume diagnostic. Separately, on the later five-minute
+archive only, apply unchanged gates 30 and 15 minutes before each hourly
+close, using the forming candle as observed, actual cumulative volume
+and trailing 24h turnover. Compare against the same archive at the hour.
+No optimisation on archive results. No changes to live rules.
+
+[Pre-alert results](docs/Pre_Alert.md) · `python backtest.py split --early`.
+99/176 lacked the sweep or reclaim an hour earlier. Waiving A volume
+added 531 fills, only 29 followed by an alert within four hours, with
+total scenario return −5.29R vs +21.04R. On 100 archive symbols, early
+30m/15m/close schedules yielded +1.88/+11.14/+10.21R on 6/11/17 fills.
+One day supplied 81% of 15m net R. No rule change or P2 tuning.
+Two new tests check prefix isolation, gaps and forward labels. All 17
+overlapping archive close returns matched. Offline suite passed with
+connectivity skipped. Look-ahead 9/8/22, mirror unchanged, live parity
+13/13. 5m replay 18/66 covered, both +9.11R. Plain split byte-identical
+(P1 177 +0.13R, P2 103 +0.06R).

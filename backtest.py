@@ -426,7 +426,7 @@ def report(trades):
             print(f"  setup {s}: n={len(sub)} "
                   f"exp={sum(t['r'] for t in sub)/len(sub):.2f}R")
 
-def split_test(cfg=None, trace=False, research=False, breakouts=False, timing=False):
+def split_test(cfg=None, trace=False, research=False, breakouts=False, timing=False, early=False):
     """Out-of-sample check: backtest the first and second half of the cached history
     separately with the same settings. Decide changes on the first half only, then
     confirm once on the second half."""
@@ -439,6 +439,9 @@ def split_test(cfg=None, trace=False, research=False, breakouts=False, timing=Fa
     mid = first + (end - first) // 2
     day = lambda ms: datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
     data = prepare(offline=True, start_ms=first)
+    if early:
+        from early import study
+        return study(data, first, mid, end)
     if breakouts:
         from breakout_study import study
         return study(data, first, mid)
@@ -486,6 +489,7 @@ USAGE = """usage:
   python backtest.py download [months]   fill/top up bt_data/ (crypto USDT perps trading now), no backtest
   python backtest.py [months]            top up the cache, then backtest
   python backtest.py [months] --offline  backtest from bt_data/ only, no network
+  python backtest.py split --early       pre-alert research using cached P1 diagnostics
   python backtest.py split --timing      paired delay observations and archive replay
   python backtest.py split --breakouts   offline Period 1 breakout observations
   python backtest.py split --behaviour   offline rolling profiles and Period 1 contrasts
@@ -503,6 +507,11 @@ if __name__ == "__main__":
     flags = [a for a in sys.argv[1:] if a.startswith("--")]
     opts = {f.split("=", 1)[0]: f.split("=", 1)[1] for f in flags if "=" in f and not f.startswith("--set=")}
     sets = [f[len("--set="):] for f in flags if f.startswith("--set=")]
+    if "--early" in flags:
+        if args != ["split"] or set(flags) - {"--offline", "--early"}:
+            raise SystemExit("--early requires split with default settings")
+        split_test(early=True)
+        sys.exit(0)
     if "--timing" in flags:
         if args != ["split"] or set(flags) - {"--offline", "--timing"}:
             raise SystemExit("--timing requires split with default settings")
