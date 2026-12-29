@@ -4,6 +4,10 @@ import csv
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from html import escape
+from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
+from math import isfinite
+from config import Config
+from indicators import atr
 import json
 from pathlib import Path
 import sqlite3
@@ -15,6 +19,7 @@ from data import HOUR, DAY, is_crypto_usdt_perp
 from models import Candle
 
 FIVE = 300000
+CFG = Config()
 ROOT = Path('bt_trace/breakaway')
 LOCAL = Path('../flowpilot/apps/server/data/flowpilot.sqlite')
 
@@ -23,7 +28,26 @@ def stamp(t):
     return datetime.fromtimestamp(t/1000,timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
 
 
-def detect(bars,days,t,minutes):
+def stop_plan(before,current,up,close,tick):
+    """Use the signal candle's extreme and volatility before the break."""
+    n = len(current)
+    blocks = [before[j:j+n] for j in range(len(before)-20*n,len(before),n)]
+    volatility = atr([max(x.high for x in b) for b in blocks],
+                     [min(x.low for x in b) for b in blocks],
+                     [b[-1].close for b in blocks])[-1]
+    pad = max(CFG.stop_buffer_atr*volatility,CFG.stop_buffer_pct*close)
+    edge = min(b.low for b in current) if up else max(b.high for b in current)
+    price = Decimal(str(edge)) + Decimal(str(-pad if up else pad))
+    if tick and Decimal(str(tick))>0:
+        step = Decimal(str(tick))
+        price = (price/step).to_integral_value(rounding=ROUND_FLOOR if up else ROUND_CEILING)*step
+    stop = float(price)
+    if not isfinite(stop) or stop<=0 or (stop>=close if up else stop<=close):
+        return None,None
+    return stop,100*abs(stop-close)/close
+
+
+def detect(bars,days,t,minutes,tick=None):
     """Strict close across a known level. Never count a forming candle."""
     n = minutes//5
     if minutes not in (5,15) or t%(n*FIVE):
@@ -71,7 +95,8 @@ def detect(bars,days,t,minutes):
     near = sum(abs(x/levels['5h']-1)<=.002 for x in recent) if levels['5h'] else 0
     turnover = sum(b.turnover for b in rows) if len(rows)==288 and all(
         b.turnover is not None for b in rows) else None
-    return dict(t=t,minutes=minutes,side='up' if up else 'down',price=close,
+    stop,risk_pct = stop_plan(before,current,up,close,tick)
+    return dict(stop=stop,risk_pct=risk_pct,t=t,minutes=minutes,side='up' if up else 'down',price=close,
                 levels=crossed,move=move,near=near,turnover=turnover,
                 multiple=sum(b.volume for b in current)/typical if typical else None)
 
@@ -84,13 +109,49 @@ def depth(book):
     return total(book['b']),total(book['a'])
 
 
+def show(value):
+    return format(Decimal(format(value,".12g")).normalize(),"f")
+
+
+def plan_lines(x,book):
+    up = x['side']=='up'
+    entry,stop = x['price'],x['stop']
+    lines = [f"Entry reference {show(entry)}"]
+    live_risk = None
+    if stop is None:
+        lines.append('⚠ Stop loss unavailable')
+    else:
+        lines.append(f"Stop loss {show(stop)} ({x['risk_pct']:.2f}% from close)")
+    if book:
+        bid,ask = float(book['b'][0][0]),float(book['a'][0][0])
+        if not 0<bid<=ask or not isfinite(ask):
+            raise ValueError('Invalid quote')
+        quote = ask if up else bid
+        side = 'Ask' if up else 'Bid'
+        lines.append(f"{side} {show(quote)} at scan")
+        if stop is not None:
+            if (bid<=stop if up else ask>=stop):
+                lines.append('⚠ Setup invalidated at current quote')
+            else:
+                live_risk = 100*abs(quote-stop)/quote
+                lines.append(f"Stop distance at {side.lower()} {live_risk:.2f}%")
+                if (bid<=max(x['levels'].values()) if up else ask>=min(x['levels'].values())):
+                    lines.append('⚠ Price back inside a broken level')
+                if (quote-entry)*(1 if up else -1)>=.25*abs(entry-stop):
+                    lines.append('⚠ Extended since close')
+    if max(x['risk_pct'] or 0,live_risk or 0)>100*CFG.max_stop_pct:
+        lines.append('⚠ Wide stop')
+    return lines
+
+
 def card(sym,x,book):
     up = x['side']=='up'
     stage = 'HEADS-UP' if x['minutes']==5 else 'BREAKOUT CLOSE'
-    title = '🟢 UP' if up else '🔴 DOWN'
+    title = '🟢 UP / LONG' if up else '🔴 DOWN / SHORT'
     lines = [f"{title} · {escape(sym)} · {stage}",
              f"{x.get('kind','initial').upper()} · {stamp(x['t'])}",
-             f"{x['minutes']}m close {x['price']:.10g} ({x['move']:+.2f}%)",
+             f"{x['minutes']}m candle {x['move']:+.2f}%",
+             *plan_lines(x,book),
              ('Above ' if up else 'Below ')+', '.join(f'{k} {v:.10g}' for k,v in x['levels'].items())]
     if '5h' in x['levels']:
         lines.append(f"{x['near']} prior 15m blocks near that level")
@@ -146,10 +207,10 @@ def reserve(db,sym,x):
         return kind if result.rowcount else None
 
 
-def evaluate(db,sym,rows,days,t):
+def evaluate(db,sym,rows,days,t,tick=None):
     # Prefer the completed 15m card at a coincident boundary.
     for m in (15,5):
-        x = detect(rows,days,t,m)
+        x = detect(rows,days,t,m,tick)
         if x:
             kind = reserve(db,sym,x)
             if kind:
@@ -157,6 +218,9 @@ def evaluate(db,sym,rows,days,t):
 
 
 def replay(path,symbol,hours):
+    from data import Cache
+    meta = Cache(None,offline=True).instruments().get(symbol,{})
+    tick = (meta.get('priceFilter') or {}).get('tickSize')
     db = ledger(':memory:')
     con = sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)
     def load(interval):
@@ -169,14 +233,14 @@ def replay(path,symbol,hours):
     ROOT.mkdir(parents=True,exist_ok=True)
     with (ROOT/(symbol+'-breaks.csv')).open('w',newline='') as f:
         writer = csv.writer(f)
-        writer.writerow(['UTC close','minutes','side','stage','price','move_pct','levels','volume_multiple','turnover'])
+        writer.writerow(['UTC close','minutes','side','stage','price','move_pct','levels','volume_multiple','turnover','stop','risk_pct'])
         for i,b in enumerate(rows):
             t = b.ts+FIVE
             if end-hours*HOUR<t<=end:
-                x = evaluate(db,symbol,rows[max(0,i-287):i+1],days,t)
+                x = evaluate(db,symbol,rows[max(0,i-287):i+1],days,t,tick)
                 if x:
                     writer.writerow([stamp(t),x['minutes'],x['side'],x['kind'],x['price'],x['move'],
-                                     json.dumps(x['levels']),x['multiple'],x['turnover']])
+                                     json.dumps(x['levels']),x['multiple'],x['turnover'],x['stop'],x['risk_pct']])
                     print(card(symbol,x,None),'\n')
     db.close()
 
@@ -253,7 +317,8 @@ def live(telegram,all_breaks=False):
                 continue
             try:
                 if not universe or last//HOUR!=t//HOUR:
-                    universe = {m['symbol'] for m in client.instruments() if is_crypto_usdt_perp(m)}
+                    universe = {m['symbol']:(m.get('priceFilter') or {}).get('tickSize')
+                                for m in client.instruments() if is_crypto_usdt_perp(m)}
                 quotes = {q['symbol']:float(q['lastPrice']) for q in client.tickers()
                           if q['symbol'] in universe and q.get('lastPrice')}
             except Exception as exc:
@@ -272,7 +337,7 @@ def live(telegram,all_breaks=False):
                     if int(time.time()*1000)>=t+FIVE:
                         errors += 1
                         continue
-                    x = evaluate(db,sym,bars,days,t)
+                    x = evaluate(db,sym,bars,days,t,universe[sym])
                     if x:
                         route = tg if all_breaks or focus(x) else None
                         pending[messages.submit(notify,sym,x,route)] = (

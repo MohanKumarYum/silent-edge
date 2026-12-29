@@ -92,3 +92,73 @@ in this local extract. Earlier turnover was marked unavailable. MAGMA
 informed the settings. These results demonstrate detection, not an
 independent estimate of performance. The scanner cannot know in advance
 whether a level will hold or a breakout will reverse.
+
+## Reading an alert
+
+Start with direction, candle duration and time. The time printed on the
+card is the candle close in UTC. On 29 December in Sydney, 10:30 UTC
+was 9:30 pm. The chart labels that 15-minute candle by its 9:15 pm open.
+
+Example from the local MAGMA replay, with the cached price increment.
+
+```text
+🟢 UP / LONG · MAGMAUSDT · BREAKOUT CLOSE
+CONTINUATION · 2026-12-29 10:30 UTC
+15m candle +6.03%
+Entry reference 1.2012
+Stop loss 1.1106 (7.54% from close)
+⚠ Wide stop
+Above 5h 1.1826
+1 prior 15m blocks near that level
+Volume 3.44× recent median
+24h turnover $362,700,119
+⚠ Order book unavailable
+```
+
+| Label | Meaning |
+|---|---|
+| UP / LONG | A candle closed above one or more previous highs. |
+| DOWN / SHORT | A candle closed below one or more previous lows. |
+| HEADS-UP | A five-minute candle already closed through a level. The 15-minute close could still reverse. |
+| BREAKOUT CLOSE | A 15-minute candle closed through a level. This confirms the crossing only. |
+| INITIAL | First emitted card in that symbol, direction and duration in the past 24 hours of this ledger. |
+| CONTINUATION | A later emitted card in the same direction and duration within 24 hours. The earlier signal may already have failed. |
+| Candle % | Change from that candle's open to close. This differs from distance above resistance or distance to the stop. |
+| Above / Below | The listed historical prices were crossed. 5h is a rolling five-hour range. 4h is the last complete aligned four-hour candle. 1d, 3d, 7d and 20d use complete UTC days. Several periods can share one price. |
+| Prior 15m blocks | Number of 15-minute blocks in the preceding five hours with an extreme within 0.2% of the 5h level. Adjacent blocks may represent one test. |
+| Volume | Units traded in the signal candle relative to the median of the preceding 20 candles of that duration. |
+| Turnover | Approximate USDT value traded over the trailing 24 hours. Below $15M triggers a warning only. |
+| Spread and depth | The spread is the gap between best bid and ask. Bids are displayed buying interest and asks are displayed selling interest. The card sums up to 50 levels within 0.5% of each best quote. |
+
+### Entry and stop
+
+The entry reference is the signal candle close. The ask for a long or bid
+for a short is a later snapshot when the live card is prepared. The second
+stop distance uses that quote. Neither price guarantees a fill. Without a
+valid book, the reference and stop remain visible and the quote is omitted.
+
+For an upside break, the stop is below the lowest price of the entire
+signal candle. For a downside break, it is above the highest price.
+The buffer is the larger of 0.15% of the reference and 0.35 times the
+14-period average true range computed from the prior 20 candles of the
+same duration. The trigger candle is excluded from that volatility
+calculation. Round down for longs and up for shorts to the exchange
+tick when known. Replays use cached instrument increments, which may
+differ from historical ones. A nonpositive stop is shown as unavailable.
+
+Distance is the absolute gap to the stop divided by the reference or
+quote. It excludes trading costs, slippage, leverage and position size.
+The scanner sends information only. It does not place a stop, manage an
+existing position, or replace a previous stop on a continuation card.
+
+| Warning | Interpretation |
+|---|---|
+| Wide stop | The close or current quote is more than 6% from the stop. |
+| Extended since close | The quote has moved further in the breakout direction by at least one quarter of the original stop distance. |
+| Price back inside a broken level | The best bid for an upside break, or best ask for a downside break, has crossed back to at least one listed level. |
+| Setup invalidated at current quote | The bid for a long is at or below the stop, or the ask for a short is at or above it. Intermediate price movements are not monitored by this check. |
+| Wide spread or shallow book | Spread above 0.2% or less than $10,000 visible on either side within the measured depth. |
+| Order book unavailable | No usable snapshot, including during offline replay. |
+
+These warnings never suppress a detection. The stop convention has been
+checked for arithmetic and direction. Its trading performance is untested.

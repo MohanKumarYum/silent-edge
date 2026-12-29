@@ -57,6 +57,40 @@ class TestBreakaway(unittest.TestCase):
         reserve(db,'X',dict(a,t=self.t-HOUR,price=99,levels={'5h':98}))
         self.assertEqual(reserve(db,'X',dict(a,levels={'5h':101})),'continuation')
 
+    def test_stop_and_quotes(self):
+        x=detect(self.rows,self.days,self.t,15,tick="0.25")
+        self.assertEqual(x['stop'],98.25)
+        self.assertAlmostEqual(x['risk_pct'],100*4.75/103)
+        book={'b':[['104','500']], 'a':[['104.25','500']]}
+        text=card('TEST',x,book)
+        for part in ('Entry reference 103','Ask 104.25','Stop loss 98.25','4.61%','5.76%','Extended'):
+            self.assertIn(part,text)
+        self.assertNotIn('TP',text)
+        self.assertIn('invalidated',card('TEST',x,{'b':[['97','500']],'a':[['97.25','500']]}))
+
+    def test_short_stop(self):
+        self.rows[-1].close=97
+        self.rows[-1].low=96
+        x=detect(self.rows,self.days,self.t,5,tick='0.25')
+        self.assertEqual(x['stop'],104.75)
+        text=card('TEST',x,{'b':[['96','500']],'a':[['96.25','500']]})
+        self.assertIn('Bid 96',text)
+        self.assertIn('Wide stop',text)
+        self.assertIn('Stop loss 104.75',card('TEST',x,None))
+
+    def test_trigger_range_and_quote_return(self):
+        self.rows[-3].low=92
+        x=detect(self.rows,self.days,self.t,15)
+        self.assertAlmostEqual(x['stop'],91.3)
+        self.assertIn('back inside',card('X',x,{'b':[['100','500']],'a':[['100.5','500']]}))
+        self.assertAlmostEqual(detect(self.rows,self.days,self.t,5)['stop'],99-.35*(2+7/14*13/14))
+
+    def test_impossible_stop(self):
+        self.rows[-1].low=.01
+        x=detect(self.rows,self.days,self.t,15)
+        self.assertIsNone(x['stop'])
+        self.assertIn('Stop loss unavailable',card('X',x,None))
+
     def test_depth(self):
         bid,ask=depth({'b':[['100','5'],['99','5']],'a':[['100.1','10'],['101','10']]})
         self.assertAlmostEqual(bid,500)

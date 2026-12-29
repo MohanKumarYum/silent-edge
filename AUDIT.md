@@ -643,3 +643,18 @@ Offline suite passed, connectivity skipped. Look-ahead passed and
 mirror identical. Live parity 13/13. Fill replay 18/66 covered with
 +9.11R on both resolutions. Standard split byte-identical to baseline
 (P1 177 +0.13R, P2 103 +0.06R).
+
+## Breakaway entry and stop cards · 30 December 2026
+
+Added the candle close, side-specific quote, buffered signal-candle stop,
+both price distances and warnings. See docs/Breakaway.md for calculations.
+No target, order handling, scanner restart or change to qualification.
+The stop is informational and its trading performance is untested.
+
+Four new tests initially failed on the missing fields and now pass
+(11 Breakaway tests total). Across 4,044 cached candle closes, all 131
+emitted events matched the previous version's original fields and focus
+routing. Simulated feed and mock delivery passed. No real sends.
+Offline suite passed with connectivity skipped. Look-ahead passed, mirror
+unchanged, live replay 13/13. Five-minute audit matched 18/66 covered at
++9.11R. Plain split byte-identical (P1 177 +0.13R, P2 103 +0.06R).
