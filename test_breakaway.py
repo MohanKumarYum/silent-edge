@@ -1,0 +1,63 @@
+import unittest
+import sqlite3
+from models import Candle
+from breakaway import detect, FIVE, HOUR, DAY, ledger, reserve, card, depth
+
+
+class TestBreakaway(unittest.TestCase):
+    def setUp(self):
+        self.t = 30*DAY + 9*FIVE
+        self.rows = [Candle(self.t-i*FIVE,100,101,99,100,10,1000) for i in range(300,0,-1)]
+        self.days = [Candle(self.t//DAY*DAY-i*DAY,100,102,98,100,0,0) for i in range(20,0,-1)]
+        self.rows[-1].high = 104
+        self.rows[-1].close = 103
+        self.rows[-1].volume = 1
+
+    def test_price_only(self):
+        x = detect(self.rows,self.days,self.t,15)
+        self.assertEqual(x['side'],'up')
+        self.assertIn('20d',x['levels'])
+        self.assertLess(x['multiple'],1)
+        self.assertIn('Thin',card('TEST',x,None))
+        self.assertIsNotNone(detect(self.rows,self.days,self.t,5))
+
+    def test_wick_and_equality(self):
+        self.rows[-1].close=101
+        self.assertIsNone(detect(self.rows,self.days,self.t,15))
+        self.rows[-1].close=100
+        self.assertIsNone(detect(self.rows,self.days,self.t,15))
+
+    def test_mirror(self):
+        self.rows[-1].close=97
+        self.rows[-1].low=96
+        self.assertEqual(detect(self.rows,self.days,self.t,15)['side'],'down')
+
+    def test_cutoff(self):
+        a=detect(self.rows,self.days,self.t,15)
+        self.rows.append(Candle(self.t,100,500,5,100,100,100))
+        self.days.append(Candle(self.t//DAY*DAY,1,500,1,1,1,1))
+        self.assertEqual(a,detect(self.rows,self.days,self.t,15))
+        del self.rows[-6]
+        self.assertIsNone(detect(self.rows,self.days,self.t,15))
+
+    def test_restart(self):
+        db=ledger(':memory:')
+        self.addCleanup(db.close)
+        a=detect(self.rows,self.days,self.t,15)
+        self.assertEqual(reserve(db,'X',a),'initial')
+        self.assertIsNone(reserve(db,'X',a))
+        self.assertIsNone(reserve(db,'X',dict(a,t=self.t+3*FIVE)))
+        self.assertEqual(reserve(db,'X',dict(a,t=self.t+24*FIVE)),'continuation')
+        self.assertEqual(reserve(db,'Y',a),'initial')
+
+    def test_fresh_level(self):
+        db=ledger(':memory:')
+        self.addCleanup(db.close)
+        a=detect(self.rows,self.days,self.t,15)
+        reserve(db,'X',dict(a,t=self.t-HOUR,price=99,levels={'5h':98}))
+        self.assertEqual(reserve(db,'X',dict(a,levels={'5h':101})),'continuation')
+
+    def test_depth(self):
+        bid,ask=depth({'b':[['100','5'],['99','5']],'a':[['100.1','10'],['101','10']]})
+        self.assertAlmostEqual(bid,500)
+        self.assertAlmostEqual(ask,1001)

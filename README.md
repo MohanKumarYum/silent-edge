@@ -243,3 +243,10 @@ collector saves additional reversal plans alongside wick snapshots.
   leave observations pending. Returns appear per group after 30 scored
   observations on 20 UTC dates. Treat these summaries as monitoring only.
   No automatic changes to trading rules are made.
+
+### Breakaway scanner
+
+[Breakaway](docs/Breakaway.md) monitors upside and downside price breaks
+independently of live.py. Replay the local FlowPilot chart with
+`.venv/bin/python breakaway.py`. Use `--live` for terminal-only monitoring.
+Telegram delivery requires an explicit `--telegram` flag.

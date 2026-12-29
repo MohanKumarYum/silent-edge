@@ -624,3 +624,22 @@ Final offline suite passed with connectivity skipped. Look-ahead 9/8/22
 matched. Mirror output unchanged. Live replay 13/13. Fill audit matched
 18/66 covered at +9.11R. Standard split byte-identical to baseline,
 P1 177 +0.13R and P2 103 +0.06R.
+
+## Standalone Breakaway discovery · 30 December 2026
+
+[Operation and assumptions](docs/Breakaway.md). Separate process for
+public price-break observations, no modification to live.py, trading
+rules or core DB. Breakaway has no hard turnover or volume requirement.
+Replay from FlowPilot and a simulated incremental public feed both found
+MAGMA at 0.2174 and 0.2463 on 27 December and 1.2012 on 29 December.
+A downside heads-up at 0.1972 reversed. The initial two-hour repeat
+filter missed the later 1.2012 break. Added a failing fresh-level test
+and permitted a higher resistance or lower support break after an hour.
+This example informed the detector. No profitability claim.
+
+Seven tests passed. Mock Telegram routing verified both destinations.
+No live Bybit requests, Telegram deliveries or new running process.
+Offline suite passed, connectivity skipped. Look-ahead passed and
+mirror identical. Live parity 13/13. Fill replay 18/66 covered with
++9.11R on both resolutions. Standard split byte-identical to baseline
+(P1 177 +0.13R, P2 103 +0.06R).
