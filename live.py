@@ -1,5 +1,6 @@
 import os, re, time, threading
 import wick_forward
+import shadow
 from datetime import datetime, timezone
 from config import Config
 from models import Snapshot
@@ -19,6 +20,7 @@ class Scanner:
         self.cfg, self.client, self.db, self.tg = cfg, client, db, tg
         self.cache = {}
         self.wick_books = {}
+        self.observer = None
         self.watch_buf = []
         self.watch_seen = {}
         self.last_digest = 0
@@ -85,6 +87,8 @@ class Scanner:
     def scan_once(self):
         cfg = self.cfg
         now = now_ms()
+        checkpoint = shadow.slot(now) if self.observer else None
+        observations = []
         self._prune_cache(now)
         is_weekend = datetime.now(timezone.utc).weekday() >= 5
 
@@ -169,6 +173,9 @@ class Scanner:
                                       f"blocked: {cr.detail}")
                     continue
 
+                if checkpoint is not None and direction == "short":
+                    observations.append((sym,c1h,c4h,rs,cr,liq.oi_ratio))
+
                 sig = detect_setup_a(sym, c1h, c4h, cfg, direction) or \
                       detect_setup_b(sym, c1h, c4h, cfg, direction)
                 if not sig:
@@ -216,6 +223,9 @@ class Scanner:
                     print(f"[telegram error for {sym}] {e}")
                     continue
                 print(f"[ALERT] {sym} {direction} {sig.setup} {grade} RR={sig.rr:.2f}")
+
+        if checkpoint is not None:
+            self.observer.submit(checkpoint,observations)
 
         # Cap watchlist buffer so it cannot grow unbounded under extreme conditions
         if len(self.watch_buf) > 500:
@@ -313,6 +323,7 @@ def main():
     client = BybitClient()
     tg = Telegram(token, alerts_chat, watch_chat)
     scanner = Scanner(cfg, client, db, tg)
+    scanner.observer = shadow.Observer(scanner.wick_books)
     threading.Thread(target=wick_forward.watch, args=(scanner.wick_books,), daemon=True).start()
     threading.Thread(target=tg.poll, args=(scanner.on_callback,), daemon=True).start()
     print("scanner running...")

@@ -204,3 +204,42 @@ undelivered ones. It measures model returns, independent of user fills.
 
 Run `python backtest.py split --breakouts` offline to compare seven Period 1
 entry variants with 24-hour marks. See [methods and results](docs/Breakout_Study.md).
+
+### Forward research and daily market context
+
+Run `python backtest.py split --context` offline for the
+[daily reversal study](docs/Reversal_Context.md). Run `python shadow.py`
+to read local forward observation counts. Both commands are independent
+of Telegram decisions.
+
+The next normal launch of `caffeinate -i python live.py` starts the paper
+observer. An existing process continues running its original code.
+The observer writes only to `bt_trace/forward/shadow-v1.db` and reads
+public Bybit data. It does not refresh backtest history. The daily
+collector saves additional reversal plans alongside wick snapshots.
+
+* At minutes 30, 45 and 00, use the first scan starting within two
+  minutes of the boundary. Reuse live eligibility and closed 4h data.
+  For each eligible symbol, a separate worker requests closed five-minute
+  bars for the partial hour at 30 and 45. The close uses scanner candles.
+  Each schedule has independent repeat suppression. There is no simulated
+  post-loss cooldown before delayed scoring. These observations are
+  separate from delivered alerts and never suppress them.
+* The report compares only hours with all three scans and no recorded
+  input errors. It counts early-only, close-only and matching symbols.
+  Signal gates use scanner-time ticker, funding and open interest inputs
+  which can lag the candle boundary. Fills at the boundary are hypothetical.
+* Daily observations use the UTC close. The worker records the new day's
+  snapshot only in the first 30 minutes after midnight UTC. Older snapshots
+  without plans are skipped. Young listings can contribute to breadth after
+  three days, need 21 full days for a paper observation, and can have unknown
+  wick history. Wick collection retains its 95% coverage check. Incomplete
+  coverage can undercount failures. Missing younger listing history skips
+  that day's plans without disabling wick classification.
+* After 80 hours the worker requests public candles and funding for each
+  observation, with retries for incomplete outcomes. Hourly bars score daily
+  reversals and five-minute bars score intrahour observations. Missing bars,
+  unbracketed funding, funding gaps over eight hours or invalid entries can
+  leave observations pending. Returns appear per group after 30 scored
+  observations on 20 UTC dates. Treat these summaries as monitoring only.
+  No automatic changes to trading rules are made.

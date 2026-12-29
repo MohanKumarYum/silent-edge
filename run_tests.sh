@@ -26,3 +26,5 @@ echo "=== backtest smoke (~2 min) ==="
 python test_backtest_smoke.py
 python -m unittest test_timing
 python -m unittest test_early
+python -m unittest test_context
+python -m unittest test_shadow

@@ -41,20 +41,42 @@ def tag(book, symbol, trigger):
 
 
 def collect(client, day):
-    symbols = sorted({m['symbol'] for m in client.instruments() if is_crypto_usdt_perp(m)
-                      and int(m.get('launchTime') or 0) <= day-721*HOUR})
+    launches = {m["symbol"]:int(m.get('launchTime') or 0)
+                for m in client.instruments() if is_crypto_usdt_perp(m)}
+    symbols = sorted(s for s,ts in launches.items() if ts<=day-721*HOUR)
+    from shadow import daily_plan
+    plans = {}
     rows = {}
     for sym in symbols:
         bars = client.klines(sym,60,721,start=day-721*HOUR,end=day-1)
         row = measure(day,bars)
         if row:
             rows[sym] = row
+            if row['prior_turnover'] >= 15_000_000:
+                plan = daily_plan(bars)
+                if plan:
+                    plans[sym] = plan
     if not symbols or len(rows) < .95*len(symbols):
         raise ValueError(f"incomplete wick coverage {len(rows)}/{len(symbols)}")
     book = build(day,rows)
     if 'wick' not in book['limits']:
         raise ValueError("fewer than ten liquid peers")
     book['universe'] = len(symbols)
+    # Younger listings can contribute to daily breadth before a wick profile exists.
+    # Missing public history must not invalidate the independent wick calculation.
+    for sym,ts in launches.items():
+        if day-721*HOUR < ts <= day-72*HOUR:
+            try:
+                bars = client.klines(sym,60,504,start=day-504*HOUR,end=day-1)
+                if len(bars)<72 or any(b.ts!=day-(len(bars)-i)*HOUR for i,b in enumerate(bars)):
+                    raise ValueError('missing history')
+                plan = daily_plan(bars)
+                if plan:
+                    plans[sym] = plan
+            except Exception as exc:
+                print(f'[shadow] daily breadth unavailable for {sym}: {exc}')
+                return book
+    book['plans'] = plans
     return book
 
 

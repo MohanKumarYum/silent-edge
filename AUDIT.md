@@ -583,3 +583,44 @@ overlapping archive close returns matched. Offline suite passed with
 connectivity skipped. Look-ahead 9/8/22, mirror unchanged, live parity
 13/13. 5m replay 18/66 covered, both +9.11R. Plain split byte-identical
 (P1 177 +0.13R, P2 103 +0.06R).
+
+## Daily reversal context protocol · 30 December 2026
+
+Use P1 only. Reproduce the 501 daily shorts. Test separately (1) at
+least five liquid failed pushes on the same UTC close, (2) negative
+BTC 24h return, (3) underperformance vs BTC by at least 2 percentage
+points, (4) positive last funding, (5) rising contract OI in 24h, and
+(6) higher wick share. Count simultaneous failures from completed prices
+and turnover before stops, fills and future availability. No intersections,
+threshold tuning or P2 selection. Require 30 fills on 20 dates, higher
+total and mean R than unfiltered, no deeper drawdown, positive after
+dropping best date and symbol and doubling fees/slip, both halves and
+three of four blocks positive, and a positive lower 99% weekly resampling
+bound for mean active-date R. Unavailable features cannot qualify.
+
+### Results and paper tracking
+
+[Study](docs/Reversal_Context.md) · `python backtest.py split --context`
+reproduced all 501 P1 outcomes. Five or more liquid daily failures yielded
+427 observations across 80 dates, +0.220R each and +0.141R by date.
+High wick share yielded 246 on 82 dates, +0.265R each and +0.111R by
+date. All six date-weighted lower bounds included downside. No P2
+candidate confirmation and no change to alerts or production rules.
+
+Added independent paper tracking of those two daily cohorts and
+30/45/60-minute observations on the next scanner launch. See README
+for coverage, separate cooldown and delayed scoring limitations.
+`python shadow.py` is read-only. Existing scanner left running.
+New tests cover future timestamps, strict failures, incomplete bars,
+deduplication, independent phases, settlement and daily collection.
+An insufficient-history fixture failed before adding explicit handling
+for young instruments. All 501 historical stop-eligible events also
+qualified under the forward daily plan. Archived partial candles and
+outcomes matched 34/34. Observer-enabled simulated replay with in-memory
+storage matched 13/13 alerts on 1,441 hourly scans, 12 shadow records
+after independent repeat suppression. Public network paths untested.
+
+Final offline suite passed with connectivity skipped. Look-ahead 9/8/22
+matched. Mirror output unchanged. Live replay 13/13. Fill audit matched
+18/66 covered at +9.11R. Standard split byte-identical to baseline,
+P1 177 +0.13R and P2 103 +0.06R.
