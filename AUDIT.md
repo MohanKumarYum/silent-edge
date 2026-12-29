@@ -537,3 +537,24 @@ costs and a later gap incorrectly excluding a complete observation (reproduced
 before correction). Offline suite passed, connectivity skipped and smoke zero
 trades. Look-ahead 9/8/22 matched. Mirror output byte-identical. Live parity
 13/13. Plain split output byte-identical (177 +0.13R, 103 +0.06R).
+
+## Entry delay protocol · 30 December 2026
+
+Fix opportunities at the original closed signal. Compare 0/60/120/240
+minutes on P1 hourly history. The separate five-minute archive is entirely
+later, so use it once for a descriptive replay at 0/5/15/30/60/120/240
+minutes only, never for choosing a delay. Keep original targets, stop,
+72h deadline, fills, fees and funding. If TP1 or stop is touched first,
+skip with zero R in the opportunity mean. Keep the scanner and daily
+failed-push samples separate. Report filled and full-cohort averages,
+original-risk and resized-risk results, target distance, excursions and
+stop counts. No threshold search, retuning or live implementation.
+
+[Timing results](docs/Entry_Timing.md) · No timing change. All 176 scanner
+and 501 daily P1 immediate returns matched. Holding quantity fixed, the
+scanner averaged +0.120R immediately vs +0.013R at 4h (73 expired).
+Two-hour resizing heavily depended on STRKUSDT. Archive sample 18/63
+scanner/daily. Three timing tests passed with the offline suite (connectivity
+skipped). Look-ahead passed, mirror unchanged, live parity 13/13, five-minute
+fill audit matched 18/66 covered at +9.11R. Both plain split and timing
+split printed the identical baseline (P1 177 +0.13R, P2 103 +0.06R).
