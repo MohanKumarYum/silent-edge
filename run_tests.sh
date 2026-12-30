@@ -30,3 +30,4 @@ python -m unittest test_context
 python -m unittest test_shadow
 python -m unittest test_breakaway
 python -m unittest test_breakaway_actions
+python -m unittest test_card_render

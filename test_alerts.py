@@ -119,6 +119,29 @@ class DeliveryTests(unittest.TestCase):
         self.assertTrue(post.call_args.args[0].endswith("/editMessageText"))
         self.assertEqual(post.call_args.kwargs["json"]["reply_markup"], {"inline_keyboard": []})
 
+    @patch("telegram.time.sleep")
+    @patch("telegram.requests.post")
+    def test_send_photo_and_429_retry_and_redaction(self, post, _sleep):
+        tg = Telegram("SECRET", "-7", "-8")
+        # 429 on first attempt -> retries and succeeds on second
+        r429 = Mock(status_code=429)
+        r429.json.return_value = {"ok": False, "parameters": {"retry_after": 1}}
+        rok = Mock(status_code=200)
+        rok.json.return_value = {"ok": True, "result": {"message_id": 99}}
+        post.side_effect = [r429, rok]
+        res = tg.send_photo("-7", b"\x89PNG\r\n\x1a\nfake", caption="<b>hi</b>",
+                            reply_markup={"inline_keyboard": []}, min_interval=0)
+        self.assertTrue(res["ok"])
+        self.assertEqual(post.call_count, 2)
+        self.assertTrue(post.call_args.args[0].endswith("/sendPhoto"))
+        self.assertEqual(post.call_args.kwargs["files"]["photo"][0], "card.png")
+
+        # Network error never leaks bot token
+        post.side_effect = requests.ConnectionError("https://api.telegram.org/botSECRET/sendPhoto")
+        with self.assertRaises(RuntimeError) as err:
+            tg.send_photo("-7", b"\x89PNG\r\n\x1a\nfake", min_interval=0)
+        self.assertNotIn("SECRET", str(err.exception))
+
 
 class DecisionTests(unittest.TestCase):
     def setUp(self):

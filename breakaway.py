@@ -186,12 +186,35 @@ def chart_link(sym,minutes):
     return f"https://www.bybit.com/trade/usdt/{quote(sym, safe='')}?interval={minutes}"
 
 
+def risk_bar(risk_pct,width=10,scale=5.0,fill='█',empty='░'):
+    if risk_pct is None or risk_pct<=0:
+        return empty*width
+    n = min(width,max(1,round(risk_pct/scale*width)))
+    return fill*n + empty*(width-n)
+
+
+def depth_split(bid_depth,ask_depth,width=10):
+    total = (bid_depth or 0) + (ask_depth or 0)
+    if total<=0:
+        return 0,0
+    bid_n = round(bid_depth/total*width)
+    if bid_depth>0 and ask_depth>0:
+        bid_n = min(width-1,max(1,bid_n))
+    return bid_n,width-bid_n
+
+
 def card_markup(sym,x):
-    """Inline Telegram URL button — zero callback polling required."""
-    return {"inline_keyboard": [[{
-        "text": f"Open Bybit {x['minutes']}m Chart ↗",
+    """Telegram inline keyboard: native copy_text buttons + Bybit chart URL (zero polling)."""
+    entry_s = show(x['price'])
+    copy_row = [{"text": f"Copy Entry {entry_s}", "copy_text": {"text": entry_s}}]
+    if x.get('stop') is not None:
+        stop_s = show(x['stop'])
+        copy_row.append({"text": f"Copy Stop {stop_s}", "copy_text": {"text": stop_s}})
+    chart_row = [{
+        "text": f"Open {x['minutes']}m Bybit chart ↗",
         "url": chart_link(sym,x['minutes']),
-    }]]}
+    }]
+    return {"inline_keyboard": [copy_row, chart_row]}
 
 
 def card(sym,x,book,channel='plain'):
@@ -199,6 +222,7 @@ def card(sym,x,book,channel='plain'):
     stage = 'HEADS-UP' if x['minutes']==5 else 'BREAKOUT CLOSE'
     kind = x.get('kind','initial').upper()
     icon = '🟢' if up else '🔴'
+    arrow = '▲' if up else '▼'
     side_lbl = 'LONG' if up else 'SHORT'
     chart_url = chart_link(sym,x['minutes'])
     info = analyze_card(x,book)
@@ -206,35 +230,53 @@ def card(sym,x,book,channel='plain'):
     stop_s = show(info['stop']) if info['stop'] is not None else None
     quote_s = show(info['quote']) if info['quote'] is not None else None
     lvl_dir = 'Above' if up else 'Below'
-    lvl_str = ', '.join(f'{k} {v:.10g}' for k,v in x['levels'].items())
+    lvl_str = ' · '.join(f'{k} {v:.10g}' for k,v in x['levels'].items())
     near_str = f" ({x['near']}× near 5h)" if '5h' in x['levels'] else ''
-    vol_str = f"Vol {x['multiple']:.2f}×" if x['multiple'] is not None else 'Vol n/a'
-    turn_str = f"24h {compact_usd(x['turnover'])}" if x['turnover'] is not None else '24h n/a'
+    vol_val = f"{x['multiple']:.2f}×" if x['multiple'] is not None else 'n/a'
+    turn_val = compact_usd(x['turnover']) if x['turnover'] is not None else 'n/a'
+    thin_warn = x['turnover'] is not None and x['turnover']<15e6
+    spr_warn = info['spread'] is not None and info['spread']>.2
+    depth_warn = info['bid_depth'] is not None and min(info['bid_depth'],info['ask_depth'])<10000
     flag_text = ' · '.join(msg for _,msg in info['flags'])
     has_crit = any(sev=='crit' for sev,_ in info['flags'])
     when = stamp_card(x['t'])
+    move_s = f"{x['move']:+.2f}%"
+    stage_lbl = f"{x['minutes']}m {stage}"
 
     if channel=='telegram':
         link = f'<a href="{escape(chart_url, quote=True)}">{escape(sym)}</a>'
-        head = f"{icon} <b>{side_lbl}</b> · {link} · {x['minutes']}m {stage} ({kind})"
-        sub = f"<i>{escape(when)} · {x['minutes']}m {x['move']:+.2f}%</i>"
-        ent = f"<b>Entry</b> <code>{entry_s}</code>" + (f"  ({info['qside']} <code>{quote_s}</code>)" if quote_s else '')
+        head = f"{icon} <b>{arrow} {side_lbl} · {link}</b>   <b>{move_s}</b>"
+        sub = f"<i>{stage_lbl} · {kind} · {escape(when)}</i>"
+        ent = f"<b>Entry</b>  <code>{entry_s}</code>" + (f"  ({info['qside']} <code>{quote_s}</code>)" if quote_s else '')
         if stop_s is None:
-            stp = '<b>Stop</b>  ⚠ <b>Stop loss unavailable</b>'
+            stp = '<b>Stop</b>   ⚠ <b>Stop loss unavailable</b>'
+            rbar = None
         else:
-            dist = f"{info['risk_pct']:.2f}%"
+            dist = f"{info['risk_pct']:.2f}% close"
             if info['live_risk'] is not None:
                 dist += f" · {info['live_risk']:.2f}% @{info['qside'].lower()}"
-            stp = f"<b>Stop</b>  <code>{stop_s}</code>  ({dist})"
+            stp = f"<b>Stop</b>   <code>{stop_s}</code>  ({dist})"
+            rbar = f"<b>Risk</b>   <code>{risk_bar(info['risk_pct'],10,5.0,'▓','░')}</code>  {info['risk_pct']:.2f}% / 5%"
         brk = f"<b>Breaks</b> {lvl_dir} {escape(lvl_str)}{escape(near_str)}"
-        flow_parts = [vol_str,turn_str]
+        t_mark = ' ⚠' if thin_warn else ''
+        stat_parts = [f"<b>Vol</b> {vol_val}", f"<b>24h</b> {turn_val}{t_mark}"]
         if info['spread'] is not None:
-            flow_parts.append(f"Spr {info['spread']:.2f}%")
-            flow_parts.append(f"Depth {compact_usd(info['bid_depth'])} / {compact_usd(info['ask_depth'])}")
-        flow = '<b>Flow</b> ' + ' · '.join(flow_parts)
-        lines = [head,sub,'',ent,stp,'',brk,flow]
+            s_mark = ' ⚠' if spr_warn else ''
+            stat_parts.append(f"<b>Spr</b> {info['spread']:.3f}%{s_mark}")
+        stats = ' · '.join(stat_parts)
+        lines = [head,sub,'',ent,stp]
+        if rbar:
+            lines.append(rbar)
+        lines += ['',brk,stats]
+        if info['bid_depth'] is not None:
+            bn,an = depth_split(info['bid_depth'],info['ask_depth'],10)
+            d_bar = ('🟩'*bn + '🟥'*an) if (bn+an) else '░'*10
+            d_mark = ' ⚠' if depth_warn else ''
+            lines.append(
+                f"<b>Depth</b>  {d_bar}  {compact_usd(info['bid_depth'])} / {compact_usd(info['ask_depth'])}{d_mark}"
+            )
         if flag_text:
-            lines.append(f"⚠ <b>{escape(flag_text)}</b>")
+            lines.append(f"<blockquote>⚠ <b>{escape(flag_text)}</b></blockquote>")
         return '\n'.join(lines)
 
     if channel=='terminal':
@@ -245,53 +287,81 @@ def card(sym,x,book,channel='plain'):
         bold = lambda s: style('1',s)
         bold_ul = lambda s: style('1;4',s)
         accent = lambda s: style('1;32' if up else '1;31',s)
-        move_col = lambda s: style('32' if x['move']>=0 else '31',s)
+        grn = lambda s: style('32',s)
+        red = lambda s: style('31',s)
+        yel = lambda s: style('33',s)
+        move_col = lambda s: style('1;32' if x['move']>=0 else '1;31',s)
         warn_col = lambda s: style('1;31' if has_crit else '1;33',s)
         osc = bold_ul(f'\x1b]8;;{chart_url}\x1b\\{sym}\x1b]8;;\x1b\\')
-        divider = dim('─'*62)
-        stage_lbl = f"{x['minutes']}m {stage}"
-        move_s = f"{x['move']:+.2f}%"
-        head = f"{accent(f'● {side_lbl:<5}')} {osc}  {bold(stage_lbl)} · {kind}  {dim(when)}"
-        thin_mark = ' ⚠' if x['turnover'] is not None and x['turnover']<15e6 else ''
-        move_line = f"{dim('Move ')} {move_col(move_s)}   {dim('Vol')} {vol_str[4:]}   {dim('24h')} {turn_str[4:]}{thin_mark}"
-        entry_line = f"{dim('Entry')} {bold(f'{entry_s:<10}')}" + (f" {dim(info['qside'])} {quote_s}" if quote_s else '')
-        if stop_s is None:
-            stop_line = f"{dim('Stop ')} {warn_col('⚠ Stop loss unavailable')}"
-        else:
-            dist = f"{info['risk_pct']:.2f}% close"
+        top_bar = accent('━'*62)
+        bot_bar = dim('─'*62)
+        badge_txt = f'[{arrow} {side_lbl}]'
+        badge = accent(badge_txt)
+        pad = max(2, 62 - len(badge_txt) - 1 - len(sym) - len(move_s))
+        head = f"{badge} {osc}{' '*pad}{move_col(move_s)}"
+        meta = f"{bold(stage_lbl)} {dim('·')} {dim(kind)}   {dim(when)}"
+        sep = dim('│')
+        e_cell = f"{dim('Entry')}  {bold(f'{entry_s:<11}')}"
+        s_cell = f"{dim('Stop ')}  {bold(stop_s) if stop_s else warn_col('⚠ unavailable')}"
+        hero1 = f"{e_cell} {sep}  {s_cell}"
+        q_txt = f"{info['qside']} {quote_s}" if quote_s else 'Quote n/a'
+        if stop_s is not None:
+            r_txt = f"{info['risk_pct']:.2f}% close"
             if info['live_risk'] is not None:
-                dist += f" ({info['live_risk']:.2f}% @{info['qside'].lower()})"
-            stop_line = f"{dim('Stop ')} {bold(f'{stop_s:<10}')} {dist}"
-        lvl_line = f"{dim('Level')} {lvl_dir} {lvl_str}{dim(near_str)}"
-        lines = [divider,head,move_line,entry_line,stop_line,lvl_line]
+                r_txt += f" · {info['live_risk']:.2f}% @{info['qside'].lower()}"
+        else:
+            r_txt = 'Stop loss unavailable'
+        hero2 = f"{dim(f'{q_txt:<18}')} {sep}  {dim(r_txt)}"
+        lines = [top_bar,head,meta,'',hero1,hero2]
+        if info['risk_pct'] is not None:
+            filled = min(10,max(1,round(info['risk_pct']/5.0*10)))
+            r_vis = red('█'*filled) + dim('░'*(10-filled))
+            lines.append(f"{dim('Risk ')}  {r_vis}  {info['risk_pct']:.2f}% {dim('/ 5%')}")
+        lines.append('')
+        lines.append(f"{dim('Breaks')} {accent(lvl_dir)} {bold(lvl_str)}{dim(near_str)}")
+        t_txt = yel(f"{turn_val} ⚠") if thin_warn else turn_val
+        s_parts = [f"{dim('Vol')} {vol_val}", f"{dim('24h')} {t_txt}"]
         if info['spread'] is not None:
-            shallow_mark = ' ⚠' if (info['spread']>.2 or min(info['bid_depth'],info['ask_depth'])<10000) else ''
-            book_line = (f"{dim('Book ')} Spr {info['spread']:.3f}% {dim('│')} "
-                         f"Bids {compact_usd(info['bid_depth'])} / Asks {compact_usd(info['ask_depth'])}{shallow_mark}")
-            lines.append(book_line)
+            sp_s = f"{info['spread']:.3f}%"
+            s_parts.append(f"{dim('Spr')} {yel(sp_s + ' ⚠') if spr_warn else sp_s}")
+        lines.append(f"{dim('Stats ')} " + f"  {sep}  ".join(s_parts))
+        if info['bid_depth'] is not None:
+            bn,an = depth_split(info['bid_depth'],info['ask_depth'],10)
+            d_vis = (grn('█'*bn) + red('█'*an)) if (bn+an) else dim('░'*10)
+            d_mark = yel(' ⚠') if depth_warn else ''
+            lines.append(
+                f"{dim('Depth ')} {d_vis}  {grn(compact_usd(info['bid_depth']))} {dim('/')} "
+                f"{red(compact_usd(info['ask_depth']))}{d_mark}"
+            )
         if flag_text:
-            lines.append(f"{dim('Flags')} {warn_col('⚠ ' + flag_text)}")
-        lines.append(f"{dim('Chart')} {dim(chart_url)}")
+            lines.append(f"{dim('Flags ')} {warn_col('⚠ ' + flag_text)}")
+        lines.append(f"{dim('Chart ')} {dim(chart_url)}")
+        lines.append(bot_bar)
         return '\n'.join(lines)
 
     # Plain monochrome channel
-    head = f"{icon} {side_lbl} · {sym} · {x['minutes']}m {stage} ({kind})"
-    sub = f"{when} · {x['minutes']}m {x['move']:+.2f}%"
+    head = f"{icon} {arrow} {side_lbl} · {sym}  {move_s}"
+    sub = f"{stage_lbl} · {kind} · {when}"
     ent = f"Entry  {entry_s}" + (f" ({info['qside']} {quote_s})" if quote_s else '')
     if stop_s is None:
         stp = 'Stop   ⚠ Stop loss unavailable'
+        rbar = None
     else:
-        dist = f"{info['risk_pct']:.2f}%"
+        dist = f"{info['risk_pct']:.2f}% close"
         if info['live_risk'] is not None:
             dist += f" · {info['live_risk']:.2f}% @{info['qside'].lower()}"
         stp = f"Stop   {stop_s} ({dist})"
+        rbar = f"Risk   [{risk_bar(info['risk_pct'],10,5.0)}] {info['risk_pct']:.2f}% / 5%"
     brk = f"Breaks {lvl_dir} {lvl_str}{near_str}"
-    flow_parts = [vol_str,turn_str]
+    flow_parts = [f"Vol {vol_val}", f"24h {turn_val}"]
     if info['spread'] is not None:
         flow_parts.append(f"Spr {info['spread']:.3f}%")
         flow_parts.append(f"Depth {compact_usd(info['bid_depth'])} / {compact_usd(info['ask_depth'])}")
-    flow = 'Flow   ' + ' · '.join(flow_parts)
-    lines = [head,sub,'',ent,stp,'',brk,flow]
+    flow = 'Stats  ' + ' · '.join(flow_parts)
+    lines = [head,sub,'',ent,stp]
+    if rbar:
+        lines.append(rbar)
+    lines += ['',brk,flow]
     if flag_text:
         lines.append(f"⚠ {flag_text}")
     return '\n'.join(lines)
@@ -399,7 +469,20 @@ def notify(sym,x,tg):
     print(card(sym,x,book,channel='terminal'),'\n',flush=True)
     if tg:
         chat = tg.watch_chat if x['minutes']==5 else tg.alerts_chat
-        tg.send(chat,card(sym,x,book,channel='telegram'),reply_markup=card_markup(sym,x))
+        markup = card_markup(sym,x)
+        png = None
+        caption = None
+        try:
+            from card_render import card_caption, render_card_png
+            png = render_card_png(sym,x,book)
+            if png:
+                caption = card_caption(sym,x)
+        except Exception:
+            png = None
+        if png:
+            tg.send_photo(chat,png,caption=caption,reply_markup=markup)
+        else:
+            tg.send(chat,card(sym,x,book,channel='telegram'),reply_markup=markup)
 
 
 def focus(x):

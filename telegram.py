@@ -1,7 +1,7 @@
 import truststore
 truststore.inject_into_ssl()
 
-import requests, time
+import json, requests, threading, time
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 def fmt_price(p, tick_size=None):
@@ -28,6 +28,8 @@ class Telegram:
         self.alerts_chat = alerts_chat
         self.watch_chat = watch_chat
         self._stop = False
+        self._photo_lock = threading.Lock()
+        self._last_photo = 0.0
 
     def _post(self, method, payload):
         try:
@@ -57,6 +59,42 @@ class Telegram:
 
     def send_watch(self, text):
         return self.send(self.watch_chat, text)
+
+    def send_photo(self, chat_id, photo_bytes, caption="", reply_markup=None, min_interval=0.4):
+        """Send a PNG card via multipart/form-data with polite pacing and 429 retry_after handling."""
+        data = {"chat_id": str(chat_id), "parse_mode": "HTML"}
+        if caption:
+            data["caption"] = caption
+        if reply_markup is not None:
+            data["reply_markup"] = json.dumps(reply_markup)
+        for attempt in range(2):
+            with self._photo_lock:
+                wait = min_interval - (time.monotonic() - self._last_photo)
+                if wait > 0:
+                    time.sleep(wait)
+                try:
+                    r = requests.post(
+                        f"{self.base}/sendPhoto",
+                        data=data,
+                        files={"photo": ("card.png", photo_bytes, "image/png")},
+                        timeout=20,
+                    )
+                    self._last_photo = time.monotonic()
+                    if r.status_code == 429 and attempt == 0:
+                        try:
+                            retry_after = float((r.json().get("parameters") or {}).get("retry_after", 2))
+                        except ValueError:
+                            retry_after = 2.0
+                        time.sleep(min(max(retry_after, 0.5), 15.0))
+                        continue
+                    r.raise_for_status()
+                    body = r.json()
+                except (requests.RequestException, ValueError):
+                    raise RuntimeError("Telegram sendPhoto request failed") from None
+            if not isinstance(body, dict) or body.get("ok") is not True:
+                raise RuntimeError("Telegram sendPhoto rejected the request")
+            return body
+        raise RuntimeError("Telegram sendPhoto rate-limited")
 
     def answer_callback(self, callback_query_id, text="", show_alert=False):
         p = {"callback_query_id": callback_query_id, "text": text, "show_alert": bool(show_alert)}

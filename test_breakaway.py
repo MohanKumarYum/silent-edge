@@ -25,36 +25,61 @@ class TestBreakaway(unittest.TestCase):
         self.assertNotIn('\x1b[',text)
         tg=card('TEST',x,None,channel='telegram')
         self.assertIn('<a href="https://www.bybit.com/trade/usdt/TEST?interval=15">TEST</a>',tg)
+        self.assertIn('▲ LONG',tg)
         self.assertIn('<i>',tg)
-        self.assertIn('<b>Entry</b> <code>103</code>',tg)
+        self.assertIn('<b>Entry</b>',tg)
+        self.assertIn('<code>103</code>',tg)
         self.assertIn('<b>Stop</b>',tg)
+        self.assertIn('/ 5%',tg)
         self.assertIn('<b>Breaks</b>',tg)
-        self.assertIn('<b>Flow</b>',tg)
+        self.assertIn('<blockquote>',tg)
         terminal=card('TEST',x,None,channel='terminal')
         self.assertIn('\x1b]8;;https://www.bybit.com/trade/usdt/TEST?interval=15\x1b\\TEST\x1b]8;;\x1b\\',terminal)
         self.assertIn('https://www.bybit.com/trade/usdt/TEST?interval=15',terminal)
-        self.assertIn('● LONG',terminal)
+        self.assertIn('▲ LONG',terminal)
+        self.assertIn('/ 5%',terminal)
         # Header line stays compact and is not split by the raw URL
         header_line=terminal.splitlines()[1]
         self.assertNotIn('(https://',header_line)
-        self.assertIn('BREAKOUT CLOSE',header_line)
+        self.assertIn('+3.00%',header_line)
         five=detect(self.rows,self.days,self.t,5)
         self.assertIsNotNone(five)
         self.assertIn('https://www.bybit.com/trade/usdt/TEST?interval=5',card('TEST',five,None,channel='telegram'))
         self.assertIn('https://www.bybit.com/trade/usdt/TEST?interval=5',card('TEST',five,None,channel='terminal'))
 
     def test_telegram_chart_button_markup(self):
-        x=detect(self.rows,self.days,self.t,15)
+        x=detect(self.rows,self.days,self.t,15,tick='0.25')
         kb=card_markup('TESTUSDT',x)
         self.assertIn('inline_keyboard',kb)
-        btn=kb['inline_keyboard'][0][0]
-        self.assertEqual(btn['url'],'https://www.bybit.com/trade/usdt/TESTUSDT?interval=15')
-        self.assertIn('15m',btn['text'])
+        self.assertEqual(len(kb['inline_keyboard']),2)
+        copy_row=kb['inline_keyboard'][0]
+        self.assertEqual(copy_row[0]['copy_text'],{'text':'103'})
+        self.assertEqual(copy_row[1]['copy_text'],{'text':'98.25'})
+        chart_btn=kb['inline_keyboard'][1][0]
+        self.assertEqual(chart_btn['url'],'https://www.bybit.com/trade/usdt/TESTUSDT?interval=15')
+        self.assertIn('15m',chart_btn['text'])
+        # Without stop, only Copy Entry button appears in row 1
+        no_stop=dict(x,stop=None,risk_pct=None)
+        self.assertEqual(len(card_markup('TESTUSDT',no_stop)['inline_keyboard'][0]),1)
         tg=Mock(watch_chat='-1',alerts_chat='-2')
-        with patch('bybit.BybitClient._get',side_effect=RuntimeError('offline')), patch('builtins.print'):
+        # Photo render succeeds -> uses send_photo with caption + copy/chart markup
+        with patch('bybit.BybitClient._get',side_effect=RuntimeError('offline')), \
+             patch('card_render.render_card_png',return_value=b'\x89PNG\r\n\x1a\nimg'), \
+             patch('builtins.print'):
             notify('TESTUSDT',x,tg)
-        tg.send.assert_called_once()
-        self.assertEqual(tg.send.call_args.kwargs['reply_markup'],kb)
+        tg.send_photo.assert_called_once()
+        self.assertEqual(tg.send_photo.call_args.kwargs['reply_markup'],kb)
+        tg.send.assert_not_called()
+
+        # Photo render unavailable -> gracefully falls back to HTML text card + markup
+        tg2=Mock(watch_chat='-1',alerts_chat='-2')
+        with patch('bybit.BybitClient._get',side_effect=RuntimeError('offline')), \
+             patch('card_render.render_card_png',return_value=None), \
+             patch('builtins.print'):
+            notify('TESTUSDT',x,tg2)
+        tg2.send.assert_called_once()
+        self.assertEqual(tg2.send.call_args.kwargs['reply_markup'],kb)
+        tg2.send_photo.assert_not_called()
 
     def test_wick_and_equality(self):
         self.rows[-1].close=101
@@ -112,7 +137,10 @@ class TestBreakaway(unittest.TestCase):
             out=card('CLEANUSDT',x,book,channel=ch)
             self.assertNotIn('⚠',out)
             self.assertNotIn('Flags',out)
+            self.assertNotIn('<blockquote>',out)
             self.assertNotIn('TP',out)
+        self.assertIn('🟩',card('CLEANUSDT',x,book,channel='telegram'))
+        self.assertIn('🟥',card('CLEANUSDT',x,book,channel='telegram'))
 
     def test_short_stop(self):
         self.rows[-1].close=97
