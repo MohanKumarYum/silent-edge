@@ -685,3 +685,8 @@ and `python audit_lookahead.py` passed. `python audit_mirror.py` reproduced
 the saved 10 known differences byte-for-byte. `python audit_live_parity.py
 60 60` passed with 13/13. `python backtest.py split` reproduced the baseline:
 P1 177 shorts at +0.13R, P2 103 at +0.06R.
+
+The owner-provided APRUSDT alert and the untested 5m prior-low retest
+hypothesis from this session are recorded in [Breakaway](docs/Breakaway.md)
+and the [handoff](HANDOFF.md). They are observations only; no strategy
+rule or threshold changed.

@@ -99,6 +99,31 @@ informed the settings. These results demonstrate detection, not an
 independent estimate of performance. The scanner cannot know in advance
 whether a level will hold or a breakout will reverse.
 
+## APRUSDT owner screenshot · 30 December 2026
+
+The owner shared a live 15-minute continuation card for APRUSDT at
+2026-12-30 00:00 UTC. It reported a +3.22% candle, entry reference
+0.02600, ask 0.02607, stop 0.02461, and crossings of 5h 0.02552 and
+20d 0.02585. Volume was 15.91× its recent median. Trailing turnover was
+$2.143M and flagged thin; spread was 0.115%, with $12,452 bids and
+$14,987 asks inside ±0.5%. One prior 15m block was near the 5h level.
+The alert did not list 7d as a crossed level; treat the owner's visual
+seven-day-high interpretation as unconfirmed by this card.
+
+At 23:59:26 UTC, an owner 1m screenshot showed O 0.02555, H 0.02612,
+L 0.02555, C 0.02603 with 33 seconds remaining in the candle. A daily
+chart screenshot just after 00:00 UTC showed a new candle near 0.02600
+and a displayed 24h high of 0.02699. These screenshots do not establish
+the exact seven-day resistance level; no independent live quote was
+queried in this review.
+
+A later 5m screenshot showed O 0.02600, H 0.02655, L 0.02578,
+C 0.02611. The owner suggested that a test and hold of the prior 5m
+candle low could precede continuation. This is a single visual example,
+not evidence that the cue works. No strategy rule changed. Any study
+should define the low, retest tolerance, hold condition, and outcome
+window before measuring all comparable Breakaway events.
+
 ## Reading an alert
 
 Start with direction, candle duration and time. The time printed on the

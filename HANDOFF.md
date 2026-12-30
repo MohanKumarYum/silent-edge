@@ -1,7 +1,7 @@
 # Silent Edge handoff · 30 December 2026 · Sydney
 
 **Start here on a new session.** Latest application change at this
-checkpoint is `2b6db0f`. The research and handoff are committed locally.
+checkpoint is `c901133`. The research and handoff are committed locally.
 Check `git status -sb` and `git log -10 --oneline` for subsequent work.
 The owner pushes. No orders, exchange credentials or trading integration.
 
@@ -118,9 +118,36 @@ covered fills identical at +9.11R, normal split unchanged. See
 
 ## What to do next
 
-1. Check whether newly recorded Breakaway events contain stops and
-   whether shadow coverage has started. No activation or message test
-   was performed by the assistant. Check coverage before blaming filters.
+### Session update · 30 December 2026
+
+Breakaway Telegram and terminal symbols now link to the Bybit USDT
+perpetual chart at the alert's timeframe (5m heads-up, 15m breakout
+close). Terminal output includes OSC 8 plus a visible URL. Commit
+`c901133` is local and unpushed. Restart an existing Breakaway process to
+load it; the assistant did not stop or restart the scanner.
+
+APRUSDT generated a 15m `BREAKOUT CLOSE CONTINUATION` at 00:00 UTC:
+reference 0.02600, scan ask 0.02607, stop 0.02461 (5.35% below close,
+5.60% below ask), crossed 5h 0.02552 and 20d 0.02585, volume 15.91x
+recent median, turnover $2.143M, spread 0.115%. It counted one nearby
+prior 15m block. The card did not list 7d among crossed levels, so the
+claimed seven-day break was not confirmed by that alert.
+
+The owner proposed a possible 5m continuation cue: price tests the
+previous 5m candle low, holds it and moves higher. One screenshot showed
+a 5m candle O 0.02600, H 0.02655, L 0.02578, C 0.02611. This is a
+hypothesis only, with no strategy change or validation. If investigated,
+define the retest and hold without look-ahead and compare outcomes against
+the base Breakaway events. The APRUSDT long screenshots also showed an
+entry at 0.02542 and a market close at average 0.02631; order history
+displayed $2,503.05 and $2,591.49 filled values and $1.03149/$2.85064
+fees. This is an owner trade example, not a strategy result.
+
+1. The owner screenshot confirms that Breakaway sent at least one APRUSDT
+   15m continuation card with a stop. The latest local commit adds chart
+   links to Telegram and terminal output, but the assistant did not restart
+   the running process or test a real tap. Restart Breakaway to load those
+   links and verify one message when convenient. Do not stop live.py for this.
 2. The highest-value new analysis is **Breakaway itself**. Use recorded
    events and complete subsequent candles, group first break vs continuation,
    5m vs 15m and direction. Preserve losers and missing-data counts. Examine
