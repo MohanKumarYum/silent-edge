@@ -104,6 +104,21 @@ class DeliveryTests(unittest.TestCase):
             Telegram("SECRET", "7", "8").send_alert("price", 1)
         self.assertNotIn("SECRET", str(err.exception))
 
+    @patch("telegram.requests.post")
+    def test_callback_and_edit_helpers(self, post):
+        post.return_value.json.return_value = {"ok": True, "result": True}
+        tg = Telegram("fake", "-7", "-8")
+        tg.answer_callback("cb1", "Done", show_alert=True)
+        self.assertTrue(post.call_args.args[0].endswith("/answerCallbackQuery"))
+        self.assertEqual(post.call_args.kwargs["json"],
+                         {"callback_query_id": "cb1", "text": "Done", "show_alert": True})
+        tg.edit_markup("-7", 42, {"inline_keyboard": []})
+        self.assertTrue(post.call_args.args[0].endswith("/editMessageReplyMarkup"))
+        self.assertEqual(post.call_args.kwargs["json"]["message_id"], 42)
+        tg.edit_message("-7", 42, "<b>Updated</b>", reply_markup=None)
+        self.assertTrue(post.call_args.args[0].endswith("/editMessageText"))
+        self.assertEqual(post.call_args.kwargs["json"]["reply_markup"], {"inline_keyboard": []})
+
 
 class DecisionTests(unittest.TestCase):
     def setUp(self):

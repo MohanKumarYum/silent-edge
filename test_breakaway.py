@@ -1,7 +1,8 @@
 import unittest
+from unittest.mock import Mock, patch
 import sqlite3
 from models import Candle
-from breakaway import detect, FIVE, HOUR, DAY, ledger, reserve, card, depth
+from breakaway import detect, FIVE, HOUR, DAY, ledger, reserve, card, card_markup, depth, notify
 
 
 class TestBreakaway(unittest.TestCase):
@@ -21,14 +22,39 @@ class TestBreakaway(unittest.TestCase):
         text=card('TEST',x,None)
         self.assertIn('Thin',text)
         self.assertNotIn('<a href=',text)
-        self.assertIn('<a href="https://www.bybit.com/trade/usdt/TEST?interval=15">TEST</a>',card('TEST',x,None,channel='telegram'))
+        self.assertNotIn('\x1b[',text)
+        tg=card('TEST',x,None,channel='telegram')
+        self.assertIn('<a href="https://www.bybit.com/trade/usdt/TEST?interval=15">TEST</a>',tg)
+        self.assertIn('<i>',tg)
+        self.assertIn('<b>Entry</b> <code>103</code>',tg)
+        self.assertIn('<b>Stop</b>',tg)
+        self.assertIn('<b>Breaks</b>',tg)
+        self.assertIn('<b>Flow</b>',tg)
         terminal=card('TEST',x,None,channel='terminal')
         self.assertIn('\x1b]8;;https://www.bybit.com/trade/usdt/TEST?interval=15\x1b\\TEST\x1b]8;;\x1b\\',terminal)
-        self.assertIn('(https://www.bybit.com/trade/usdt/TEST?interval=15)',terminal)
+        self.assertIn('https://www.bybit.com/trade/usdt/TEST?interval=15',terminal)
+        self.assertIn('● LONG',terminal)
+        # Header line stays compact and is not split by the raw URL
+        header_line=terminal.splitlines()[1]
+        self.assertNotIn('(https://',header_line)
+        self.assertIn('BREAKOUT CLOSE',header_line)
         five=detect(self.rows,self.days,self.t,5)
         self.assertIsNotNone(five)
         self.assertIn('https://www.bybit.com/trade/usdt/TEST?interval=5',card('TEST',five,None,channel='telegram'))
         self.assertIn('https://www.bybit.com/trade/usdt/TEST?interval=5',card('TEST',five,None,channel='terminal'))
+
+    def test_telegram_chart_button_markup(self):
+        x=detect(self.rows,self.days,self.t,15)
+        kb=card_markup('TESTUSDT',x)
+        self.assertIn('inline_keyboard',kb)
+        btn=kb['inline_keyboard'][0][0]
+        self.assertEqual(btn['url'],'https://www.bybit.com/trade/usdt/TESTUSDT?interval=15')
+        self.assertIn('15m',btn['text'])
+        tg=Mock(watch_chat='-1',alerts_chat='-2')
+        with patch('bybit.BybitClient._get',side_effect=RuntimeError('offline')), patch('builtins.print'):
+            notify('TESTUSDT',x,tg)
+        tg.send.assert_called_once()
+        self.assertEqual(tg.send.call_args.kwargs['reply_markup'],kb)
 
     def test_wick_and_equality(self):
         self.rows[-1].close=101
@@ -72,10 +98,21 @@ class TestBreakaway(unittest.TestCase):
         self.assertAlmostEqual(x['risk_pct'],100*4.75/103)
         book={'b':[['104','500']], 'a':[['104.25','500']]}
         text=card('TEST',x,book)
-        for part in ('Entry reference 103','Ask 104.25','Stop loss 98.25','4.61%','5.76%','Extended'):
+        for part in ('Entry','103','Ask 104.25','Stop','98.25','4.61%','5.76%','Extended','UTC'):
             self.assertIn(part,text)
         self.assertNotIn('TP',text)
         self.assertIn('invalidated',card('TEST',x,{'b':[['97','500']],'a':[['97.25','500']]}))
+
+    def test_clean_card_omits_warnings(self):
+        for r in self.rows:
+            r.turnover = 100_000
+        x=detect(self.rows,self.days,self.t,15,tick='0.25')
+        book={'b':[['103.05','500']], 'a':[['103.10','500']]}
+        for ch in ('plain','telegram','terminal'):
+            out=card('CLEANUSDT',x,book,channel=ch)
+            self.assertNotIn('⚠',out)
+            self.assertNotIn('Flags',out)
+            self.assertNotIn('TP',out)
 
     def test_short_stop(self):
         self.rows[-1].close=97
@@ -85,7 +122,7 @@ class TestBreakaway(unittest.TestCase):
         text=card('TEST',x,{'b':[['96','500']],'a':[['96.25','500']]})
         self.assertIn('Bid 96',text)
         self.assertIn('Wide stop',text)
-        self.assertIn('Stop loss 104.75',card('TEST',x,None))
+        self.assertIn('104.75',card('TEST',x,None))
 
     def test_trigger_range_and_quote_return(self):
         self.rows[-3].low=92

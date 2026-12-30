@@ -7,6 +7,8 @@ from html import escape
 from urllib.parse import quote
 from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
 from math import isfinite
+import os
+from zoneinfo import ZoneInfo
 from config import Config
 from indicators import atr
 import json
@@ -23,10 +25,36 @@ FIVE = 300000
 CFG = Config()
 ROOT = Path('bt_trace/breakaway')
 LOCAL = Path('../flowpilot/apps/server/data/flowpilot.sqlite')
+try:
+    LOCAL_TZ = ZoneInfo('Australia/Sydney')
+except Exception:
+    LOCAL_TZ = None
 
 
 def stamp(t):
     return datetime.fromtimestamp(t/1000,timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+
+
+def stamp_card(t):
+    utc = datetime.fromtimestamp(t/1000,timezone.utc)
+    if LOCAL_TZ is None:
+        return utc.strftime('%d %b %H:%M UTC')
+    loc = utc.astimezone(LOCAL_TZ)
+    return f"{loc.strftime('%d %b %H:%M %Z')} · {utc.strftime('%H:%M UTC')}"
+
+
+def compact_usd(value):
+    if value>=1e9:
+        return f'${value/1e9:.2f}B'
+    if value>=1e8:
+        return f'${value/1e6:.0f}M'
+    if value>=1e6:
+        return f'${value/1e6:.1f}M'
+    if value>=1e4:
+        return f'${value/1e3:.0f}K'
+    if value>=1e3:
+        return f'${value/1e3:.1f}K'
+    return f'${value:,.0f}'
 
 
 def stop_plan(before,current,up,close,tick):
@@ -114,73 +142,158 @@ def show(value):
     return format(Decimal(format(value,".12g")).normalize(),"f")
 
 
-def plan_lines(x,book):
+def analyze_card(x,book):
     up = x['side']=='up'
     entry,stop = x['price'],x['stop']
-    lines = [f"Entry reference {show(entry)}"]
-    live_risk = None
+    quote,qside,live_risk = None,'Ask' if up else 'Bid',None
+    spread,bid_depth,ask_depth = None,None,None
+    flags = []
     if stop is None:
-        lines.append('⚠ Stop loss unavailable')
-    else:
-        lines.append(f"Stop loss {show(stop)} ({x['risk_pct']:.2f}% from close)")
+        flags.append(('crit','Stop loss unavailable'))
     if book:
         bid,ask = float(book['b'][0][0]),float(book['a'][0][0])
         if not 0<bid<=ask or not isfinite(ask):
             raise ValueError('Invalid quote')
         quote = ask if up else bid
-        side = 'Ask' if up else 'Bid'
-        lines.append(f"{side} {show(quote)} at scan")
         if stop is not None:
             if (bid<=stop if up else ask>=stop):
-                lines.append('⚠ Setup invalidated at current quote')
+                flags.append(('crit','Setup invalidated at current quote'))
             else:
                 live_risk = 100*abs(quote-stop)/quote
-                lines.append(f"Stop distance at {side.lower()} {live_risk:.2f}%")
                 if (bid<=max(x['levels'].values()) if up else ask>=min(x['levels'].values())):
-                    lines.append('⚠ Price back inside a broken level')
+                    flags.append(('warn','Price back inside a broken level'))
                 if (quote-entry)*(1 if up else -1)>=.25*abs(entry-stop):
-                    lines.append('⚠ Extended since close')
+                    flags.append(('warn','Extended since close'))
+        bid_depth,ask_depth = depth(book)
+        spread = 100*(ask/bid-1)
     if max(x['risk_pct'] or 0,live_risk or 0)>100*CFG.max_stop_pct:
-        lines.append('⚠ Wide stop')
-    return lines
+        flags.append(('crit','Wide stop'))
+    if x['turnover'] is not None and x['turnover']<15e6:
+        flags.append(('warn','Thin turnover'))
+    if book:
+        if spread>.2 or min(bid_depth,ask_depth)<10000:
+            flags.append(('warn','Wide spread or shallow book'))
+    else:
+        flags.append(('warn','Order book unavailable'))
+    return dict(
+        entry=entry,stop=stop,risk_pct=x['risk_pct'],quote=quote,qside=qside,
+        live_risk=live_risk,spread=spread,bid_depth=bid_depth,ask_depth=ask_depth,
+        flags=flags,
+    )
+
+
+def chart_link(sym,minutes):
+    return f"https://www.bybit.com/trade/usdt/{quote(sym, safe='')}?interval={minutes}"
+
+
+def card_markup(sym,x):
+    """Inline Telegram URL button — zero callback polling required."""
+    return {"inline_keyboard": [[{
+        "text": f"Open Bybit {x['minutes']}m Chart ↗",
+        "url": chart_link(sym,x['minutes']),
+    }]]}
 
 
 def card(sym,x,book,channel='plain'):
     up = x['side']=='up'
     stage = 'HEADS-UP' if x['minutes']==5 else 'BREAKOUT CLOSE'
-    title = '🟢 UP / LONG' if up else '🔴 DOWN / SHORT'
-    chart_url = f"https://www.bybit.com/trade/usdt/{quote(sym, safe='')}?interval={x['minutes']}"
+    kind = x.get('kind','initial').upper()
+    icon = '🟢' if up else '🔴'
+    side_lbl = 'LONG' if up else 'SHORT'
+    chart_url = chart_link(sym,x['minutes'])
+    info = analyze_card(x,book)
+    entry_s = show(info['entry'])
+    stop_s = show(info['stop']) if info['stop'] is not None else None
+    quote_s = show(info['quote']) if info['quote'] is not None else None
+    lvl_dir = 'Above' if up else 'Below'
+    lvl_str = ', '.join(f'{k} {v:.10g}' for k,v in x['levels'].items())
+    near_str = f" ({x['near']}× near 5h)" if '5h' in x['levels'] else ''
+    vol_str = f"Vol {x['multiple']:.2f}×" if x['multiple'] is not None else 'Vol n/a'
+    turn_str = f"24h {compact_usd(x['turnover'])}" if x['turnover'] is not None else '24h n/a'
+    flag_text = ' · '.join(msg for _,msg in info['flags'])
+    has_crit = any(sev=='crit' for sev,_ in info['flags'])
+    when = stamp_card(x['t'])
+
     if channel=='telegram':
-        linked_symbol = f'<a href="{escape(chart_url, quote=True)}">{escape(sym)}</a>'
-    elif channel=='terminal':
-        linked_symbol = (f'\x1b]8;;{chart_url}\x1b\\{escape(sym)}\x1b]8;;\x1b\\ '
-                         f'({chart_url})')
+        link = f'<a href="{escape(chart_url, quote=True)}">{escape(sym)}</a>'
+        head = f"{icon} <b>{side_lbl}</b> · {link} · {x['minutes']}m {stage} ({kind})"
+        sub = f"<i>{escape(when)} · {x['minutes']}m {x['move']:+.2f}%</i>"
+        ent = f"<b>Entry</b> <code>{entry_s}</code>" + (f"  ({info['qside']} <code>{quote_s}</code>)" if quote_s else '')
+        if stop_s is None:
+            stp = '<b>Stop</b>  ⚠ <b>Stop loss unavailable</b>'
+        else:
+            dist = f"{info['risk_pct']:.2f}%"
+            if info['live_risk'] is not None:
+                dist += f" · {info['live_risk']:.2f}% @{info['qside'].lower()}"
+            stp = f"<b>Stop</b>  <code>{stop_s}</code>  ({dist})"
+        brk = f"<b>Breaks</b> {lvl_dir} {escape(lvl_str)}{escape(near_str)}"
+        flow_parts = [vol_str,turn_str]
+        if info['spread'] is not None:
+            flow_parts.append(f"Spr {info['spread']:.2f}%")
+            flow_parts.append(f"Depth {compact_usd(info['bid_depth'])} / {compact_usd(info['ask_depth'])}")
+        flow = '<b>Flow</b> ' + ' · '.join(flow_parts)
+        lines = [head,sub,'',ent,stp,'',brk,flow]
+        if flag_text:
+            lines.append(f"⚠ <b>{escape(flag_text)}</b>")
+        return '\n'.join(lines)
+
+    if channel=='terminal':
+        use_color = not os.environ.get('NO_COLOR')
+        def style(code,text):
+            return f'\x1b[{code}m{text}\x1b[0m' if use_color else text
+        dim = lambda s: style('2',s)
+        bold = lambda s: style('1',s)
+        bold_ul = lambda s: style('1;4',s)
+        accent = lambda s: style('1;32' if up else '1;31',s)
+        move_col = lambda s: style('32' if x['move']>=0 else '31',s)
+        warn_col = lambda s: style('1;31' if has_crit else '1;33',s)
+        osc = bold_ul(f'\x1b]8;;{chart_url}\x1b\\{sym}\x1b]8;;\x1b\\')
+        divider = dim('─'*62)
+        stage_lbl = f"{x['minutes']}m {stage}"
+        move_s = f"{x['move']:+.2f}%"
+        head = f"{accent(f'● {side_lbl:<5}')} {osc}  {bold(stage_lbl)} · {kind}  {dim(when)}"
+        thin_mark = ' ⚠' if x['turnover'] is not None and x['turnover']<15e6 else ''
+        move_line = f"{dim('Move ')} {move_col(move_s)}   {dim('Vol')} {vol_str[4:]}   {dim('24h')} {turn_str[4:]}{thin_mark}"
+        entry_line = f"{dim('Entry')} {bold(f'{entry_s:<10}')}" + (f" {dim(info['qside'])} {quote_s}" if quote_s else '')
+        if stop_s is None:
+            stop_line = f"{dim('Stop ')} {warn_col('⚠ Stop loss unavailable')}"
+        else:
+            dist = f"{info['risk_pct']:.2f}% close"
+            if info['live_risk'] is not None:
+                dist += f" ({info['live_risk']:.2f}% @{info['qside'].lower()})"
+            stop_line = f"{dim('Stop ')} {bold(f'{stop_s:<10}')} {dist}"
+        lvl_line = f"{dim('Level')} {lvl_dir} {lvl_str}{dim(near_str)}"
+        lines = [divider,head,move_line,entry_line,stop_line,lvl_line]
+        if info['spread'] is not None:
+            shallow_mark = ' ⚠' if (info['spread']>.2 or min(info['bid_depth'],info['ask_depth'])<10000) else ''
+            book_line = (f"{dim('Book ')} Spr {info['spread']:.3f}% {dim('│')} "
+                         f"Bids {compact_usd(info['bid_depth'])} / Asks {compact_usd(info['ask_depth'])}{shallow_mark}")
+            lines.append(book_line)
+        if flag_text:
+            lines.append(f"{dim('Flags')} {warn_col('⚠ ' + flag_text)}")
+        lines.append(f"{dim('Chart')} {dim(chart_url)}")
+        return '\n'.join(lines)
+
+    # Plain monochrome channel
+    head = f"{icon} {side_lbl} · {sym} · {x['minutes']}m {stage} ({kind})"
+    sub = f"{when} · {x['minutes']}m {x['move']:+.2f}%"
+    ent = f"Entry  {entry_s}" + (f" ({info['qside']} {quote_s})" if quote_s else '')
+    if stop_s is None:
+        stp = 'Stop   ⚠ Stop loss unavailable'
     else:
-        linked_symbol = escape(sym)
-    lines = [f"{title} · {linked_symbol} · {stage}",
-             f"{x.get('kind','initial').upper()} · {stamp(x['t'])}",
-             f"{x['minutes']}m candle {x['move']:+.2f}%",
-             *plan_lines(x,book),
-             ('Above ' if up else 'Below ')+', '.join(f'{k} {v:.10g}' for k,v in x['levels'].items())]
-    if '5h' in x['levels']:
-        lines.append(f"{x['near']} prior 15m blocks near that level")
-    if x['multiple'] is not None:
-        lines.append(f"Volume {x['multiple']:.2f}× recent median")
-    if x['turnover'] is None:
-        lines.append('24h turnover unavailable')
-    else:
-        lines.append(f"24h turnover ${x['turnover']:,.0f}")
-        if x['turnover']<15e6:
-            lines.append('⚠ Thin recent turnover')
-    if book:
-        bid,ask = depth(book)
-        spread = 100*(float(book['a'][0][0])/float(book['b'][0][0])-1)
-        lines.append(f'Spread {spread:.3f}% · depth ±0.5%')
-        lines.append(f'Bids ${bid:,.0f} · asks ${ask:,.0f}')
-        if spread>.2 or min(bid,ask)<10000:
-            lines.append('⚠ Wide spread or shallow book')
-    else:
-        lines.append('⚠ Order book unavailable')
+        dist = f"{info['risk_pct']:.2f}%"
+        if info['live_risk'] is not None:
+            dist += f" · {info['live_risk']:.2f}% @{info['qside'].lower()}"
+        stp = f"Stop   {stop_s} ({dist})"
+    brk = f"Breaks {lvl_dir} {lvl_str}{near_str}"
+    flow_parts = [vol_str,turn_str]
+    if info['spread'] is not None:
+        flow_parts.append(f"Spr {info['spread']:.3f}%")
+        flow_parts.append(f"Depth {compact_usd(info['bid_depth'])} / {compact_usd(info['ask_depth'])}")
+    flow = 'Flow   ' + ' · '.join(flow_parts)
+    lines = [head,sub,'',ent,stp,'',brk,flow]
+    if flag_text:
+        lines.append(f"⚠ {flag_text}")
     return '\n'.join(lines)
 
 
@@ -286,7 +399,7 @@ def notify(sym,x,tg):
     print(card(sym,x,book,channel='terminal'),'\n',flush=True)
     if tg:
         chat = tg.watch_chat if x['minutes']==5 else tg.alerts_chat
-        tg.send(chat,card(sym,x,book,channel='telegram'))
+        tg.send(chat,card(sym,x,book,channel='telegram'),reply_markup=card_markup(sym,x))
 
 
 def focus(x):

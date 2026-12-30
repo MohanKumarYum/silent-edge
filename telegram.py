@@ -58,6 +58,21 @@ class Telegram:
     def send_watch(self, text):
         return self.send(self.watch_chat, text)
 
+    def answer_callback(self, callback_query_id, text="", show_alert=False):
+        p = {"callback_query_id": callback_query_id, "text": text, "show_alert": bool(show_alert)}
+        return self._post("answerCallbackQuery", p)
+
+    def edit_markup(self, chat_id, message_id, reply_markup=None):
+        p = {"chat_id": chat_id, "message_id": message_id,
+             "reply_markup": reply_markup if reply_markup is not None else {"inline_keyboard": []}}
+        return self._post("editMessageReplyMarkup", p)
+
+    def edit_message(self, chat_id, message_id, text, reply_markup=None):
+        p = {"chat_id": chat_id, "message_id": message_id, "text": text,
+             "parse_mode": "HTML", "disable_web_page_preview": True,
+             "reply_markup": reply_markup if reply_markup is not None else {"inline_keyboard": []}}
+        return self._post("editMessageText", p)
+
     def poll(self, on_callback):
         offset = None
         while not self._stop:
