@@ -4,6 +4,7 @@ import csv
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from html import escape
+from urllib.parse import quote
 from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
 from math import isfinite
 from config import Config
@@ -144,11 +145,19 @@ def plan_lines(x,book):
     return lines
 
 
-def card(sym,x,book):
+def card(sym,x,book,channel='plain'):
     up = x['side']=='up'
     stage = 'HEADS-UP' if x['minutes']==5 else 'BREAKOUT CLOSE'
     title = '🟢 UP / LONG' if up else '🔴 DOWN / SHORT'
-    lines = [f"{title} · {escape(sym)} · {stage}",
+    chart_url = f"https://www.bybit.com/trade/usdt/{quote(sym, safe='')}?interval={x['minutes']}"
+    if channel=='telegram':
+        linked_symbol = f'<a href="{escape(chart_url, quote=True)}">{escape(sym)}</a>'
+    elif channel=='terminal':
+        linked_symbol = (f'\x1b]8;;{chart_url}\x1b\\{escape(sym)}\x1b]8;;\x1b\\ '
+                         f'({chart_url})')
+    else:
+        linked_symbol = escape(sym)
+    lines = [f"{title} · {linked_symbol} · {stage}",
              f"{x.get('kind','initial').upper()} · {stamp(x['t'])}",
              f"{x['minutes']}m candle {x['move']:+.2f}%",
              *plan_lines(x,book),
@@ -241,7 +250,7 @@ def replay(path,symbol,hours):
                 if x:
                     writer.writerow([stamp(t),x['minutes'],x['side'],x['kind'],x['price'],x['move'],
                                      json.dumps(x['levels']),x['multiple'],x['turnover'],x['stop'],x['risk_pct']])
-                    print(card(symbol,x,None),'\n')
+                    print(card(symbol,x,None,channel='terminal'),'\n')
     db.close()
 
 
@@ -268,16 +277,16 @@ def fetch(sym,t,cache):
 
 def notify(sym,x,tg):
     from bybit import BybitClient
+    book = None
     try:
         book = BybitClient(timeout=3)._get('/v5/market/orderbook',dict(
             category='linear',symbol=sym,limit=50))
-        message = card(sym,x,book)
     except Exception:
-        message = card(sym,x,None)
-    print(message,'\n',flush=True)
+        pass
+    print(card(sym,x,book,channel='terminal'),'\n',flush=True)
     if tg:
         chat = tg.watch_chat if x['minutes']==5 else tg.alerts_chat
-        tg.send(chat,message)
+        tg.send(chat,card(sym,x,book,channel='telegram'))
 
 
 def focus(x):

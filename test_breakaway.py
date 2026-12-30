@@ -18,8 +18,17 @@ class TestBreakaway(unittest.TestCase):
         self.assertEqual(x['side'],'up')
         self.assertIn('20d',x['levels'])
         self.assertLess(x['multiple'],1)
-        self.assertIn('Thin',card('TEST',x,None))
-        self.assertIsNotNone(detect(self.rows,self.days,self.t,5))
+        text=card('TEST',x,None)
+        self.assertIn('Thin',text)
+        self.assertNotIn('<a href=',text)
+        self.assertIn('<a href="https://www.bybit.com/trade/usdt/TEST?interval=15">TEST</a>',card('TEST',x,None,channel='telegram'))
+        terminal=card('TEST',x,None,channel='terminal')
+        self.assertIn('\x1b]8;;https://www.bybit.com/trade/usdt/TEST?interval=15\x1b\\TEST\x1b]8;;\x1b\\',terminal)
+        self.assertIn('(https://www.bybit.com/trade/usdt/TEST?interval=15)',terminal)
+        five=detect(self.rows,self.days,self.t,5)
+        self.assertIsNotNone(five)
+        self.assertIn('https://www.bybit.com/trade/usdt/TEST?interval=5',card('TEST',five,None,channel='telegram'))
+        self.assertIn('https://www.bybit.com/trade/usdt/TEST?interval=5',card('TEST',five,None,channel='terminal'))
 
     def test_wick_and_equality(self):
         self.rows[-1].close=101

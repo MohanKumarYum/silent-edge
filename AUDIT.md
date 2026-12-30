@@ -670,3 +670,18 @@ commits after 1d9c3b8 are 4504cdf, 4ba499d, 7fc1ef2, dd658d9, 33a5b04 and
 2b6db0f. See the [decision index](docs/Experiments.md), [frozen outputs](docs/results/2026-12-30/README.md)
 and [supplemental analysis source](docs/Research_Methods.md). Documentation
 and evidence only. No live settings, credentials, cache or scanner changes.
+
+## Breakaway Bybit chart links · 30 December 2026
+
+Telegram Breakaway cards now render the symbol as a Bybit USDT perpetual
+chart link. The URL interval follows the event candle (`5` for heads-up,
+`15` for breakout close). Symbols and URL attributes are HTML escaped for
+Telegram's HTML parse mode. Terminal cards use OSC 8 on the symbol and also
+print the URL for terminals without OSC 8 support. No detection,
+routing, stop or other alert fields changed. The focused test asserts both
+timeframe links in both output modes. An already-running scanner
+must be restarted to load this formatting change. `OFFLINE=1 bash run_tests.sh`
+and `python audit_lookahead.py` passed. `python audit_mirror.py` reproduced
+the saved 10 known differences byte-for-byte. `python audit_live_parity.py
+60 60` passed with 13/13. `python backtest.py split` reproduced the baseline:
+P1 177 shorts at +0.13R, P2 103 at +0.06R.

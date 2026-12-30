@@ -70,6 +70,12 @@ There is no catch-up for missed scans or automatic Telegram resend.
 The terminal summarizes errors per pass. The alert time is the candle
 close in UTC, not the time of receipt.
 
+Telegram cards link the symbol directly to its Bybit USDT perpetual chart.
+Five-minute heads-ups open with `interval=5`; fifteen-minute breakout
+closes open with `interval=15`. Terminal cards use an OSC 8 hyperlink on the
+symbol and also print the URL so terminals that do not support OSC 8 still
+make it available for opening or copying.
+
 Replay reads the sibling FlowPilot SQLite candles table in read-only mode,
 or a database specified by `--database`. CSVs and separate console.db and
 telegram.db ledgers are under `bt_trace/breakaway/`. Each event is
