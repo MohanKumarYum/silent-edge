@@ -20,6 +20,7 @@ returns, possible intrabar moves and R are different quantities.
 | Can we anticipate signals? | Waiving volume added 531 fills but only 29 led to a same-symbol alert within 4h. Five trades on one date supplied 81% of 15m-early net R. Shadow only. | [Pre-alert](Pre_Alert.md) |
 | Does the market backdrop matter? | Five or more liquid daily failures averaged +0.220R over 427 observations, +0.141R by date. Six variants all had 99% lower bounds below zero. | [Daily context](Reversal_Context.md), [six tests](results/2026-12-30/context/summary.csv) |
 | Can we discover explosive price breaks? | Standalone Breakaway found the MAGMA examples. Detection and delivery logic tested. No independent trading performance estimate. | [Cards and settings](Breakaway.md), [replay](results/2026-12-30/breakaway/MAGMAUSDT-breaks.csv) |
+| How did live Breakaway alerts perform on 30 Dec? | Across 432 live alerts (3.5h, $100 at 5x), unfiltered alerts lost $602.78 MTM, led by wide-stop `focus` chases (-$412.18) and `5h`-only breaks (-$571.53). Tight UP multi-day (`SL <= 2.5%`, n=26) made +$108.05 MTM / +$223.19 on 5m trail; UP continuations (`SL <= 3%`, n=96) made +$52.24 MTM / +$69.68 on 5m trail. Causal 5m retest-and-hold (n=146) underperformed immediate entry. Exploratory only; re-audit on the 22h overnight ledger before changing routing. | [Session audit](../AUDIT.md#breakaway-live-ledger-session-audit--30-december-2026), [Breakaway](Breakaway.md#live-ledger-audit--30-december-2026) |
 
 ## Full-cache breakout comparison
 

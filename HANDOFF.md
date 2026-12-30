@@ -1,9 +1,10 @@
-# Silent Edge handoff · 30 December 2026 · Sydney
+# Silent Edge handoff · 31 December 2026 · Sydney
 
 **Start here on a new session.** Latest application change at this
-checkpoint is `c901133`. The research and handoff are committed locally.
-Check `git status -sb` and `git log -10 --oneline` for subsequent work.
-The owner pushes. No orders, exchange credentials or trading integration.
+checkpoint is `5631187` (after `4a96cc0` and `1ad85d6`). All changes
+are committed locally. Check `git status -sb` and `git log -10 --oneline`
+for subsequent work. The owner pushes. No orders, exchange credentials or
+trading integration.
 
 ## What the owner wants now
 
@@ -25,7 +26,10 @@ are historical. The design comparison in AUDIT is complete.
 | `live.py` | Core Bybit USDT-perp paper alerts. Shorts only, longs disabled. 4h context and hourly trigger. Keep 70% reclaim setting, existing gates, no daily or open-trade caps. Telegram Take/Ignore logging. |
 | `wick_forward.py` | Daily profiles collected by live.py. Running this script directly reads the wick report. Outcomes depend on local history coverage. |
 | `shadow.py` | Silent early checkpoints and daily reversal observations in a separate database. Starts on the next normal launch of updated live.py. Direct execution reads the report. |
-| `breakaway.py` | Independent UP and DOWN discovery on 5m and 15m closes. No callbacks or position management. Stop and quote information added in 2b6db0f. Running this without flags replays a local chart. |
+| `breakaway.py` | Independent UP and DOWN discovery on 5m and 15m closes. No callbacks or position management. Sends 2x Retina PNG cards via `card_render.py` with native Copy Entry / Copy Stop and Bybit chart buttons (falling back to HTML text) plus matching ANSI terminal cards. Running without flags replays a local chart. |
+| `card_render.py` | Renders the dark HTML/CSS Breakaway card to a local 2x Retina PNG (~81 KB) via installed headless Chrome with zero extra Python packages. |
+| `breakaway_actions.py` | Standalone paper-only action store, notional-capped `qtyStep` sizing, ask/bid drift and stop guards, atomic SQLite CAS transitions, and non-blocking terminal companion. Not wired into `breakaway.py` live scanning. No exchange credentials or live order code. |
+| `bt_trace/breakaway/session_audit.py` | Local (gitignored) incremental collector and analyzer. Reads `telegram.db` or `console.db` read-only, fetches closed 1m (`limit=1000`) and daily candles into `bt_trace/breakaway/audit_store.db`, resamples 5m/15m locally, and writes summary CSV and standalone HTML reports. |
 | FlowPilot | Sibling charting app and read-only SQLite replay source. Independent repo with pre-existing work. Its application is not required for live Breakaway. |
 
 ## Check the actual machine before acting
@@ -35,14 +39,17 @@ On this Mac use `cd ~/code/personal/github/silent-edge`, then
 The remote is `github-personal:MohanKumarYum/silent-edge`. Do not expose
 .env, chat identifiers, API tokens, DB contents or private keys.
 
-As of 09:45 Sydney, the local core signals table contained zero signals.
-Breakaway's Telegram ledger showed 79 sent and 141 printed. Sent means
-the Telegram request succeeded, without proof of device delivery. No
-shadow DB was present at the previous check. Existing processes may
-predate the latest code. Never infer the loaded version from Git HEAD.
-A fresh terminal or ending the assistant session does not update running
-Python processes. Logs showed extended clamshell sleep gaps. Keeping the
-lid closed can interrupt scans even with caffeinate -i.
+As of 07:41 Sydney on 31 December 2026:
+- `silent-edge.db` had 0 signals and 717,317 gate evaluations through `2026-12-29 22:50 UTC`.
+- `bt_trace/breakaway/telegram.db` held 5,189 total events (4,969 with stops) through `2026-12-30 20:40 UTC` (4,444 `printed`, 734 `sent`, 10 `recorded` at `09:55 UTC`, 1 `failed` at `10:30 UTC`). Breakaway ran overnight in `--live --telegram` focus mode.
+- `bt_trace/breakaway/audit_store.db` held 432 scored alerts across 267 symbols (`2026-12-29 22:50 UTC` to `2026-12-30 02:20 UTC`), 45,652 1m candles, and 15,934 1d candles from the 30 December 13:21 AEDT audit run.
+
+Sent means the Telegram request succeeded, without proof of device delivery.
+Existing processes may predate the latest code. Never infer the loaded
+version from Git HEAD. A fresh terminal or ending the assistant session
+does not update running Python processes. Logs previously showed extended
+clamshell sleep gaps. Keeping the lid closed can interrupt scans even with
+`caffeinate -i`.
 
 Safe read-only status checks, from the repo root, when those files exist:
 
@@ -118,50 +125,42 @@ covered fills identical at +9.11R, normal split unchanged. See
 
 ## What to do next
 
-### Session update · 30 December 2026
+### Session update · 30-31 December 2026
 
-Breakaway Telegram and terminal symbols now link to the Bybit USDT
-perpetual chart at the alert's timeframe (5m heads-up, 15m breakout
-close). Terminal output includes OSC 8 plus a visible URL. Commit
-`c901133` is local and unpushed. Restart an existing Breakaway process to
-load it; the assistant did not stop or restart the scanner.
+Three local commits landed after `804cd14`:
+- `4a96cc0`: Redesigned Breakaway Telegram HTML and terminal ANSI cards, added an inline Bybit chart URL button, and added `answer_callback`, `edit_markup`, and `edit_message` to `telegram.py`.
+- `1ad85d6`: Added `breakaway_actions.py` (paper-only, zero order code) fixing six issues reviewed in an interactive action prototype: `BREAKAWAY_TG_TOKEN` conflict check against `live.py`, notional-capped `Decimal` `qtyStep` sizing (capping tight stops such as `ETHBTCUSDT` to margin times leverage), non-blocking companion terminal CLI, atomic SQLite CAS transitions (`BEGIN IMMEDIATE`), best-ask/best-bid drift and stop guards with HTML-escaped edits, and dynamic 5m/15m timeframes.
+- `5631187`: Added `card_render.py` to render the dark HTML/CSS alert card locally as a 2x Retina PNG (~81 KB, ~0.6-0.7s via installed headless Chrome), added `send_photo` with 0.4s pacing and `429 retry_after` retry to `telegram.py`, added native Telegram `copy_text` Entry and Stop buttons alongside the Bybit chart button, and kept automatic fallback to HTML text when rendering is unavailable.
 
-APRUSDT generated a 15m `BREAKOUT CLOSE CONTINUATION` at 00:00 UTC:
-reference 0.02600, scan ask 0.02607, stop 0.02461 (5.35% below close,
-5.60% below ask), crossed 5h 0.02552 and 20d 0.02585, volume 15.91x
-recent median, turnover $2.143M, spread 0.115%. It counted one nearby
-prior 15m block. The card did not list 7d among crossed levels, so the
-claimed seven-day break was not confirmed by that alert.
+All offline unit tests (`OFFLINE=1 bash run_tests.sh`, including `test_breakaway.py` 13/13, `test_breakaway_actions.py` 12/12, `test_card_render.py` 3/3, `test_alerts.py` 14/14) passed on `5631187`. Restart an existing Breakaway process to load `5631187`; do not stop `live.py`.
 
-The owner proposed a possible 5m continuation cue: price tests the
-previous 5m candle low, holds it and moves higher. One screenshot showed
-a 5m candle O 0.02600, H 0.02655, L 0.02578, C 0.02611. This is a
-hypothesis only, with no strategy change or validation. If investigated,
-define the retest and hold without look-ahead and compare outcomes against
-the base Breakaway events. The APRUSDT long screenshots also showed an
-entry at 0.02542 and a market close at average 0.02631; order history
-displayed $2,503.05 and $2,591.49 filled values and $1.03149/$2.85064
-fees. This is an owner trade example, not a strategy result.
+#### Breakaway live-ledger session audits (30 December 2026)
 
-1. The owner screenshot confirms that Breakaway sent at least one APRUSDT
-   15m continuation card with a stop. The latest local commit adds chart
-   links to Telegram and terminal output, but the assistant did not restart
-   the running process or test a real tap. Restart Breakaway to load those
-   links and verify one message when convenient. Do not stop live.py for this.
-2. The highest-value new analysis is **Breakaway itself**. Use recorded
-   events and complete subsequent candles, group first break vs continuation,
-   5m vs 15m and direction. Preserve losers and missing-data counts. Examine
-   retests, adverse moves, time to stop, quote delay and clustered alerts.
-   No TP convention has been requested. Avoid inventing realised returns.
-   Historical ledger rows lack live book snapshots, exact receipt times
-   and some older stops. Reconstruct only where data supports it.
-3. Monitor the frozen daily breadth and wick cohorts separately. Count
-   active dates and matched opportunities. Avoid tuning on preliminary
-   returns. No rule change cleared all research screens.
-4. Suggested only, not built: startup/health notifications, downtime
-   detection, an always-on host, portfolio exposure tests, older histories
-   and cross-exchange validation. Ask before external actions or downloads.
-   Do not restart a long test campaign just to answer a status question.
+Two live-ledger audits ran on `bt_trace/breakaway/telegram.db` using closed 1-minute Bybit candles (`$100` margin at `5x` leverage = `$500` notional, `0.055%` taker fee per side, next 1m open entry, SL winning any same-minute tie, open positions marked to the observation cutoff). Full details are in [AUDIT](AUDIT.md#breakaway-live-ledger-session-audit--30-december-2026) and [Breakaway](docs/Breakaway.md#live-ledger-audit--30-december-2026).
+
+1. **First audit (`n = 175` sent alerts with SL, 127 symbols, `22:50 UTC` Dec 29 to `00:53 UTC` Dec 30, 0 missing bars):**
+   - All 175 combined lost under every mechanical exit (`-$254.01` MTM, `-$257.12` at `+1R`, `-$167.93` at `+2%`). The 24 `focus` chase bars (`|move| >= 2%` or `>= 2` distinct daily prices, median SL `4.02%` = `-$20.60`) accounted for `-$256.12` MTM.
+   - APRUSDT's three early tight-stop alerts (`09:55`, `10:00`, `10:15` AEDT, SL `1.05%` to `2.37%`) reached `+10.5%` to `+12.9%` MFE without hitting SL (`+$19.50` to `+$30.81` MTM). Its two late wide-stop climax alerts (`10:55` and `11:00` AEDT, SL `5.68%` and `5.35%`) both stopped out (`-$28.92` at 4m and `-$27.27` at 30m after peaking `+2.12%` at 2m, matching the owner's quick scalp near the 7d high and daily Supertrend).
+   - Splitting UP (`n = 113`) vs DOWN (`n = 62`) with concentration checks: `UP SL <= 2.5%` (`n = 100`, 77 symbols) made `+$89.00` MTM / `+$72.73` at `+1R` (still `+$11.85` MTM / `+$46.47` at `+1R` excluding APRUSDT; still `+$23.40` at `+1R` excluding both APRUSDT and BARDUSDT). `DOWN` lost `-$180.99` MTM overall; only `7d`/`20d` or `>= 3`-level breakdowns made money on quick `+2%`/`+3%` fixed targets (`+$9.90`/`+$13.63` on `includes 7d` excluding BTWUSDT).
+
+2. **Expanded audit via `bt_trace/breakaway/session_audit.py` (`n = 432` scored alerts, 267 symbols, `22:50 UTC` Dec 29 to `02:21 UTC` Dec 30, 0 missing bars, 1 to 211m observed):**
+   - `ALL SCORED` (`n = 432`): `-$602.78` MTM (`focus` `n = 45` lost `-$412.18` MTM, though `51.1%` hit `+2%` for `-$17.34`).
+   - `UP multi-day (3d/7d/20d) + SL <= 2.5%` (`n = 26`): `76.9%` hit `+1R`, positive across all seven exits (`+$108.05` MTM, `+$85.70` `+1R`, `+$71.63` `+2%`, `+$110.37` `+3%`, `+$223.19` 5m candle trail, `+$159.98` 15m trail, `+$177.24` BE+15m trail).
+   - `UP CONT + SL <= 3%` (`n = 96`): `27.1%` SL hit, `+$52.24` MTM, `+$69.68` 5m trail, `+$72.87` 15m trail, `+$86.16` BE+15m trail.
+   - `UP w/ Daily Supertrend` (`n = 67`): `29.9%` SL hit (vs `42.9%` counter-Supertrend) and positive on `+2%` (`+$8.64`), `+3%` (`+$4.15`), and 5m trail (`+$10.60`).
+   - `5h`-only breaks were the largest drag on both sides (`UP highest=5h` `-$268.21` MTM; `DOWN highest=5h` `-$303.32` MTM).
+   - `DOWN` (`n = 153`): `-$532.61` MTM overall; `highest=20d` (`n = 13`) made `+$24.49` / `+$28.57` / `+$53.57` at `+1R`/`+2%`/`+3%` (losing `-$72.67` on hold); `isolated (cluster <= 3)` (`n = 27`) was near breakeven on fixed TPs (`-$1.61` to `-$0.48`) while `clustered (> 3)` (`n = 126`) lost `-$422.38` MTM.
+   - Causal 5m retest-and-hold cue (`146/432` triggered): underperformed immediate entry (`-$60.71` vs `-$18.55` MTM; `-$43.36` vs `-$23.70` at `+2%`).
+
+These results come from a single 3.5-hour window and include recent alerts with short observation windows (1 to 211m). No production thresholds, routing rules, or detector filters were changed.
+
+#### Immediate next steps for the next session
+
+1. **Run the full overnight audit (with owner permission for public Bybit sync):** `telegram.db` now has **4,969 alerts with stops** across roughly 22 hours (through `2026-12-30 20:40 UTC`). Running `.venv/bin/python bt_trace/breakaway/session_audit.py` incrementally fetches only new 1m (`limit=1000`) and daily candles into `bt_trace/breakaway/audit_store.db`.
+2. **Add mature-window and regime-split checks before considering any routing change:** Filter to alerts with at least 60m (or 120m) observed, split by BTC regime (`btc_ret_60m_pct > 0` vs `< 0`), check single-symbol and single-hour concentration, and test whether `UP multi-day + SL <= 2.5%`, `UP CONT + SL <= 3%`, `5m` candle trailing, `Daily Supertrend`, and `cluster <= 3` hold across the full 22-hour cycle (including red/down tape).
+3. **Evaluate Telegram `focus()` routing only after the 22-hour audit:** Current `focus()` forwards `|move| >= 2%` or `>= 2` distinct daily prices, which sent wide-stop chase candles to Telegram while keeping tighter early multi-day and continuation breaks terminal-only. Ask the owner before altering `focus()` or any threshold.
+4. **Monitor frozen daily breadth and wick cohorts separately** (`python shadow.py`, `python wick_forward.py`). Count active dates and matched opportunities without tuning on preliminary returns.
+5. **Keep trading integration off unless explicitly approved:** `breakaway_actions.py` is strictly paper-only. Before any live Bybit testnet integration, require a dedicated `BREAKAWAY_TG_TOKEN`, `TG_ALLOWED_USER_IDS`, and explicit owner sign-off.
 
 ## Local assets and continuity
 

@@ -1,6 +1,6 @@
 # silent-edge audit: status and plan (Dec 2026)
 
-> **Resume here · 30 Dec 2026** — [Session handoff](HANDOFF.md) · [Experiment decisions](docs/Experiments.md) · [Saved evidence](docs/results/2026-12-30/README.md)
+> **Resume here · 31 Dec 2026** — [Session handoff](HANDOFF.md) · [Experiment decisions](docs/Experiments.md) · [Saved evidence](docs/results/2026-12-30/README.md)
 > Use the existing offline cache. Ask before downloading. Earlier plans below are historical where later results supersede them.
 
 > **For the next reviewer.** Before this code existed, the owner and an earlier AI session
@@ -690,3 +690,119 @@ The owner-provided APRUSDT alert and the untested 5m prior-low retest
 hypothesis from this session are recorded in [Breakaway](docs/Breakaway.md)
 and the [handoff](HANDOFF.md). They are observations only; no strategy
 rule or threshold changed.
+
+## Breakaway live-ledger session audit · 30 December 2026
+
+Built a local incremental collector and analyzer at gitignored
+`bt_trace/breakaway/session_audit.py` writing to
+`bt_trace/breakaway/audit_store.db` (read-only on `telegram.db` and
+`console.db`; zero writes to `silent-edge.db` or `bt_data/`). It fetches
+closed 1-minute Bybit candles (`limit=1000`, 16.6 hours per request) and
+60 closed UTC daily candles per alerted symbol plus `BTCUSDT`, resamples
+complete 5m and 15m bars locally, and scores every alert with a recorded
+stop on `$100` margin at `5x` leverage (`$500` notional, `0.055%` taker
+fee per side, next 1m bar open entry, SL winning any same-minute tie,
+open positions marked to the latest closed 1m bar). Six offline unit
+tests verified fee math, aligned resampling and gap rejection,
+SL-wins-ties sequencing, Wilder Supertrend(10,3) flips, candle trailing
+stops with breakeven ratcheting, and causal 5m retest-and-hold entries.
+
+Two snapshots ran on 30 December 2026:
+
+1. **Initial 95-minute window (`n = 175` sent alerts with SL, 127 symbols,
+   `22:50 UTC` Dec 29 to `00:53 UTC` Dec 30, 0 missing bars, 28 to 123m
+   observed):**
+   - Combined portfolio lost under all tested mechanical exits: `-$254.01`
+     MTM (`38.9%` SL hit), `-$144.88` 5m hold, `-$187.13` 15m hold,
+     `-$257.12` `+1R`, `-$167.93` `+2%`, `-$234.53` `+3%`.
+   - The 24 `focus` alerts (`|move| >= 2%` or `>= 2` distinct daily prices,
+     median SL `4.02%` = `-$20.60`) lost `-$256.12` MTM (more than the
+     entire 175-alert net loss).
+   - APRUSDT's three early tight-stop alerts (`09:55`, `10:00`, `10:15`
+     AEDT, SL `1.05%` to `2.37%`) reached `+10.52%` to `+12.93%` MFE
+     without stopping out (`+$19.50` to `+$30.81` MTM). Its two late
+     wide-stop alerts (`10:55`, `11:00` AEDT, SL `5.68%` and `5.35%`)
+     stopped out at 4m (`-$28.92`) and 30m (`-$27.27`, after peaking
+     `+2.12%` at 2m).
+   - UP (`n = 113`, 83 symbols): `-$73.02` MTM overall, but `SL <= 2.5%`
+     (`n = 100`, 77 symbols) made `+$89.00` MTM, `+$72.73` `+1R`,
+     `+$28.15` `+2%`, `+$57.39` `+3%`. Excluding APRUSDT (`n = 97`),
+     `SL <= 2.5%` stayed positive on MTM (`+$11.85`), `+1R` (`+$46.47`),
+     and `+3%` (`+$14.07`); excluding both APRUSDT and BARDUSDT (`n = 94`),
+     `+1R` remained `+$23.40` (`46.8%` hit `+1R` vs `33.0%` SL).
+   - DOWN (`n = 62`, 49 symbols): `-$180.99` MTM overall (`50.0%` SL hit,
+     `14.5%` `+1R`). `includes 20d` (`n = 6`) made `+$51.94` MTM (driven
+     by BTWUSDT `+$62.72`; `-$10.78` ex-BTW). `includes 7d` (`n = 10`) and
+     `>= 3 levels` (`n = 12`) remained positive on quick `+2%`/`+3%` fixed
+     targets even excluding BTWUSDT (`+$9.90`/`+$13.63` and `+$6.73`/`+$10.46`).
+
+2. **Expanded 3.5-hour window (`n = 432` scored alerts across both `sent`
+   and `printed`, 267 symbols, `22:50 UTC` Dec 29 to `02:21 UTC` Dec 30,
+   0 missing bars, 1 to 211m observed):**
+   - `ALL SCORED` (`n = 432`): `-$602.78` MTM, `-$573.03` `+1R`,
+     `-$279.73` `+2%`, `-$361.38` 5m trail. `focus` (`n = 45`) lost
+     `-$412.18` MTM (`51.1%` hit `+2%` for `-$17.34`).
+   - `UP multi-day (3d/7d/20d) + SL <= 2.5%` (`n = 26`): `76.9%` hit
+     `+1R`, `38.5%` hit `+2%`, positive on all seven exits (`+$108.05`
+     MTM, `+$85.70` `+1R`, `+$71.63` `+2%`, `+$110.37` `+3%`, `+$223.19`
+     5m candle trail, `+$159.98` 15m trail, `+$177.24` BE+15m trail).
+   - `UP CONT + SL <= 3%` (`n = 96`): `27.1%` SL hit, `+$52.24` MTM,
+     `+$69.68` 5m trail, `+$72.87` 15m trail, `+$86.16` BE+15m trail.
+   - `UP w/ Daily Supertrend` (`n = 67`): `29.9%` SL hit (vs `42.9%`
+     counter-Supertrend), positive on `+2%` (`+$8.64`), `+3%` (`+$4.15`),
+     and 5m trail (`+$10.60`).
+   - `5h`-only breaks caused most losses on both sides (`UP highest=5h`
+     `n = 117`, `-$268.21` MTM; `DOWN highest=5h` `n = 68`, `-$303.32`
+     MTM).
+   - `DOWN` (`n = 153`): `-$532.61` MTM; `highest=20d` (`n = 13`) made
+     `+$24.49` / `+$28.57` / `+$53.57` on `+1R`/`+2%`/`+3%` (losing
+     `-$72.67` MTM on hold). `isolated (cluster <= 3)` (`n = 27`) was
+     near breakeven on fixed TPs (`-$1.61` to `-$0.48`) while
+     `clustered (> 3)` (`n = 126`) lost `-$422.38` MTM.
+   - Causal 5m retest-and-hold cue (`146/432` triggered): `39.7%` SL hit,
+     `-$60.71` MTM vs `-$18.55` immediate entry on the same 146 events
+     (`-$43.36` vs `-$23.70` at `+2%`).
+
+Limitations: single 3.5-hour live window, mixed observation lengths down
+to 1 minute for the newest alerts, and no live order-book slippage model
+beyond the next 1m open and taker fee. No production thresholds or
+routing rules changed. As of `2026-12-30 20:40 UTC`, `telegram.db` holds
+4,969 alerts with stops ready for a full 22-hour audit on owner approval.
+
+## Breakaway card rendering, PNG delivery and paper action safety · 30 December 2026
+
+Three commits updated presentation and built a paper-only action module
+without touching detection, stop math, `live.py`, or adding live trading
+code:
+
+- `4a96cc0`: Redesigned `breakaway.py` Telegram HTML and terminal ANSI
+  cards with Sydney AEDT plus UTC timestamps, compact dollar formatting,
+  consolidated warning flags, and an inline Bybit chart URL button. Added
+  `answer_callback`, `edit_markup`, and `edit_message` to `telegram.py`.
+- `1ad85d6`: Added standalone `breakaway_actions.py` and
+  `test_breakaway_actions.py` (12 tests, added to `run_tests.sh`)
+  addressing six issues found in an owner-supplied action prototype:
+  dedicated `BREAKAWAY_TG_TOKEN` check preventing Telegram `409 Conflict`
+  with `live.py`, fail-closed `TG_ALLOWED_USER_IDS`, notional-capped
+  `Decimal` `qtyStep` sizing preventing tight-stop notional blowups,
+  non-blocking companion CLI sharing SQLite WAL storage, atomic
+  `BEGIN IMMEDIATE` CAS state transitions verified under an 8-thread
+  race, live ask/bid drift and stop guards with HTML-escaped status
+  edits, and dynamic 5m/15m timeframes. Paper-only; not wired into
+  `breakaway.py` live scanning.
+- `5631187`: Added `card_render.py` and `test_card_render.py` (3 tests,
+  added to `run_tests.sh`) to render the owner's dark HTML/CSS alert card
+  to a 2x Retina PNG locally via installed headless Chrome (~81 to 82 KB,
+  ~0.6 to 0.7s, isolated temp profile, serialized with a lock). Added
+  `send_photo` to `telegram.py` with 0.4s pacing, single `429 retry_after`
+  retry, and bot-token redaction. Updated `breakaway.py` `notify()` to
+  send the PNG card with a 1-line HTML lock-screen caption and a 2-row
+  inline keyboard (`Copy Entry` and `Copy Stop` via Telegram `copy_text`
+  plus `Open 5m/15m Bybit chart`), falling back to the HTML text card if
+  rendering fails or Chrome is unavailable. Aligned terminal ANSI cards
+  with risk and bid/ask depth bars.
+
+`OFFLINE=1 bash run_tests.sh` passed on `5631187` (14/14 in
+`test_alerts.py`, 13/13 in `test_breakaway.py`, 12/12 in
+`test_breakaway_actions.py`, 3/3 in `test_card_render.py`). No live
+scanner was restarted automatically.

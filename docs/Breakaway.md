@@ -70,11 +70,16 @@ There is no catch-up for missed scans or automatic Telegram resend.
 The terminal summarizes errors per pass. The alert time is the candle
 close in UTC, not the time of receipt.
 
-Telegram cards link the symbol directly to its Bybit USDT perpetual chart.
-Five-minute heads-ups open with `interval=5`; fifteen-minute breakout
-closes open with `interval=15`. Terminal cards use an OSC 8 hyperlink on the
-symbol and also print the URL so terminals that do not support OSC 8 still
-make it available for opening or copying.
+Telegram sends a locally rendered 2x Retina PNG card (~81 KB via
+`card_render.py` and installed headless Chrome) with a 1-line HTML
+lock-screen caption and a two-row inline keyboard: native Telegram
+`copy_text` buttons for Entry and Stop on row 1, and an
+`Open 5m/15m Bybit chart` URL button on row 2. None of these buttons
+require callback polling. If Chrome rendering fails or times out,
+delivery falls back automatically to the HTML text card with the same
+buttons. Terminal cards render an aligned ANSI layout (respecting
+`NO_COLOR`) with a risk bar, bid/ask depth bar, OSC 8 hyperlink on the
+symbol, and the full chart URL on the bottom line.
 
 Replay reads the sibling FlowPilot SQLite candles table in read-only mode,
 or a database specified by `--database`. CSVs and separate console.db and
@@ -193,3 +198,37 @@ existing position, or replace a previous stop on a continuation card.
 
 These warnings never suppress a detection. The stop convention has been
 checked for arithmetic and direction. Its trading performance is untested.
+
+## Live-ledger audit · 30 December 2026
+
+A local incremental script at `bt_trace/breakaway/session_audit.py`
+reads `telegram.db` (or `console.db`) in read-only mode, syncs closed 1m
+(`limit=1000`) and daily candles into `bt_trace/breakaway/audit_store.db`,
+resamples complete 5m and 15m bars locally, and writes
+`bt_trace/breakaway/session_audit_latest.csv` and
+`bt_trace/breakaway/session_audit_latest.html`.
+
+Run `.venv/bin/python bt_trace/breakaway/session_audit.py` after
+collecting alerts (use `--offline` to rescore cached candles without
+network calls).
+
+Summary of the 30 December 2026 3.5-hour audit (`n = 432` alerts across
+267 symbols, `22:50 UTC` Dec 29 to `02:21 UTC` Dec 30, `$100` margin at
+`5x` leverage = `$500` notional, `0.055%` taker fee per side, next 1m
+open entry, SL wins ties):
+
+| Slice | Alerts | SL hit | Hit +1R | MTM net | +2% TP | 5m trail |
+|---|---:|---:|---:|---:|---:|---:|
+| All scored | 432 | 39.6% | 29.2% | -$602.78 | -$279.73 | -$361.38 |
+| Focus (`\|mv\| >= 2%` or `>= 2d`) | 45 | 46.7% | 17.8% | -$412.18 | -$17.34 | -$219.16 |
+| UP multi-day (`3d/7d/20d`) + `SL <= 2.5%` | 26 | 46.2% | 76.9% | +$108.05 | +$71.63 | +$223.19 |
+| UP continuation + `SL <= 3%` | 96 | 27.1% | 31.2% | +$52.24 | -$4.06 | +$69.68 |
+| UP `highest=5h` | 117 | 41.9% | 32.5% | -$268.21 | -$118.48 | -$210.82 |
+| DOWN all | 153 | 39.2% | 17.0% | -$532.61 | -$196.23 | -$307.38 |
+| DOWN `highest=20d` | 13 | 53.8% | 30.8% | -$72.67 | +$28.57 | -$32.10 |
+
+The causal 5m retest-and-hold cue triggered on 146 of 432 alerts and
+underperformed immediate entry (`-$60.71` vs `-$18.55` MTM). These
+numbers are exploratory observations from a single 3.5-hour window; no
+production rules or routing thresholds changed. See [AUDIT](../AUDIT.md)
+for concentration checks and full breakdown.
