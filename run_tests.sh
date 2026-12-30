@@ -29,3 +29,4 @@ python -m unittest test_early
 python -m unittest test_context
 python -m unittest test_shadow
 python -m unittest test_breakaway
+python -m unittest test_breakaway_actions
