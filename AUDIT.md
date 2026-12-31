@@ -1,5 +1,7 @@
 # silent-edge audit: status and plan (Dec 2026)
 
+> **Latest Breakaway checkpoint** · [Research handoff, active download and next experiment](research/RESUME.md) · [Continuation study](research/continuation/README.md) · [Pullback study](research/pullback/README.md) · [Structural study](research/structural/README.md)
+
 > **Resume here · 31 Dec 2026** — [Session handoff](HANDOFF.md) · [Experiment decisions](docs/Experiments.md) · [Saved evidence](docs/results/2026-12-30/README.md)
 > Use the existing offline cache. Ask before downloading. Earlier plans below are historical where later results supersede them.
 
@@ -806,3 +808,24 @@ code:
 `test_alerts.py`, 13/13 in `test_breakaway.py`, 12/12 in
 `test_breakaway_actions.py`, 3/3 in `test_card_render.py`). No live
 scanner was restarted automatically.
+
+## Breakaway continuation and portfolio checkpoint · 31 December 2026
+
+The 90-day batch finished with 303 missing one-minute slots. The two-year
+extension was in progress at 11:59 AEDT. See the [resume guide](research/RESUME.md)
+for writer status, local commands and offline boundaries. No production
+scanner, routing or trading settings changed.
+
+Across 137,790 chronological test entries, the three-slot no-retrace model
+admitted 2,563 trades and lost $0.602 per hold. The ATR trail lost $0.442.
+Its paired advantage was uncertain. In the liquidity-screened follow-up,
+462 of 832 +2% successes crossed back through the level in an earlier
+minute than the target. A tiny retrace also occurred on MAGMA. This prompted a
+causal 1–3 minute pullback study. The [full report](research/continuation/README.md)
+and experiment run 1 in audit_store.db preserve the evidence and limitations.
+
+The pullback study found negative net expectancy across all policies and
+screens. The structural study found no unconditional edge. Its exploratory
+20-day downside candidate with a BTC filter and structural stop needs
+forward validation under frozen rules. See the [structural report](research/structural/README.md)
+for the cutoff and sample requirements.

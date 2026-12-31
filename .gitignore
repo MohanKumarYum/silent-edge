@@ -13,3 +13,6 @@ bt_data/
 *.tmp
 *.db
 bt_trace/
+
+# Local research handoff archives
+/Breakaway-handoff-*.zip

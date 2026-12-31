@@ -1,0 +1,8 @@
+*.log
+*.lock
+*.npz
+*.zip
+/data/archives/
+/data/history/reclaim_events.csv
+/data/pressure/test_events.csv.gz
+/data/structural/*.csv.gz

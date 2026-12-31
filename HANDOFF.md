@@ -1,8 +1,15 @@
 # Silent Edge handoff · 31 December 2026 · Sydney
 
-**Start here on a new session.** Latest application change at this
-checkpoint is `5631187` (after `4a96cc0` and `1ad85d6`). All changes
-are committed locally. Check `git status -sb` and `git log -10 --oneline`
+**Start here on a new session.** For Breakaway, read the
+[research handoff](research/RESUME.md) first. It supersedes the overnight
+audit instructions below. The 90-day batch finished. The two-year extension
+was running at 13:14 AEDT. Check its status before any collection work.
+The [pullback study](research/pullback/README.md) found negative net
+expectancy across all tested policies and screens. The [structural study](research/structural/README.md)
+identified one exploratory downside candidate. Freeze its rules for forward
+validation on new data. See the [data layout](research/data/README.md).
+
+Check `git status -sb` and `git log -10 --oneline`
 for subsequent work. The owner pushes. No orders, exchange credentials or
 trading integration.
 

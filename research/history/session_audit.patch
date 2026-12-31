@@ -1,0 +1,99 @@
+--- a/bt_trace/breakaway/session_audit.py
++++ b/bt_trace/breakaway/session_audit.py
+@@ -206,7 +206,7 @@
+     """Import any 1m candles from an earlier audit_1m_*.json snapshot to avoid re-fetching."""
+     if not json_path.exists():
+         return 0
+-    existing = store.execute("SELECT COUNT(*) FROM candles_1m").fetchone()[0]
++    existing = store.execute("SELECT EXISTS(SELECT 1 FROM candles_1m)").fetchone()[0]
+     if existing > 0:
+         return 0
+     data = json.loads(json_path.read_text())
+@@ -283,25 +283,23 @@
+         sym_ranges = {**sym_ranges, "BTCUSDT": min(sym_ranges.get("BTCUSDT", earliest_all), earliest_all)}
+ 
+     # Check existing coverage in store
+-    cov_1m = {}
+-    for sym, mn, mx in store.execute("SELECT symbol, MIN(ts), MAX(ts) FROM candles_1m GROUP BY symbol"):
+-        cov_1m[sym] = (mn, mx)
+-
+-    cov_1d = {}
+-    for sym, mx in store.execute("SELECT symbol, MAX(ts) FROM candles_1d GROUP BY symbol"):
+-        cov_1d[sym] = mx
+-
++    # Limit checks to the requested interval and repair any interior holes.
+     tasks_1m = []
+-    for sym, req_start in sorted(sym_ranges.items()):
+-        if sym not in cov_1m:
+-            tasks_1m.append((sym, req_start, end_ms))
+-        else:
+-            mn, mx = cov_1m[sym]
+-            if req_start < mn:
+-                tasks_1m.append((sym, req_start, mn))
+-            if mx + ONE_MIN < end_ms:
+-                tasks_1m.append((sym, mx + ONE_MIN, end_ms))
+-
++    for sym, start in sorted(sym_ranges.items()):
++        args = (sym, start, end_ms)
++        window = " FROM candles_1m WHERE symbol=? AND ts>=? AND ts<?"
++        count = store.execute("SELECT COUNT(*)" + window, args).fetchone()[0]
++        if count * ONE_MIN == end_ms - start:
++            continue
++        cursor = start
++        for (ts,) in store.execute("SELECT ts" + window + " ORDER BY ts", args):
++            if cursor < ts:
++                tasks_1m.append((sym, cursor, ts))
++            cursor = ts + ONE_MIN
++        if cursor < end_ms:
++            tasks_1m.append((sym, cursor, end_ms))
++
++    cov_1d = dict(store.execute("SELECT symbol, MAX(ts) FROM candles_1d GROUP BY symbol"))
+     target_day_ts = ((end_ms // DAY) - 1) * DAY
+     tasks_1d = []
+     if fetch_daily:
+@@ -589,12 +587,12 @@
+     return 1 if (abs(p["move"]) >= 2.0 or len({v for k, v in p["levels"].items() if k.endswith("d")}) >= 2) else 0
+ 
+ 
+-def load_series_map(store: sqlite3.Connection, table: str, symbols: set[str]):
++def load_series_map(store: sqlite3.Connection, table: str, symbols: set[str], start_ms: int, end_ms: int):
+     out = defaultdict(list)
+     if not symbols:
+         return out
+-    q = f"SELECT symbol, ts, open, high, low, close, volume, turnover FROM {table} WHERE symbol IN ({','.join('?'*len(symbols))}) ORDER BY symbol, ts"
+-    for r in store.execute(q, list(symbols)):
++    q = f"SELECT symbol, ts, open, high, low, close, volume, turnover FROM {table} WHERE symbol IN ({','.join('?'*len(symbols))}) AND ts>=? AND ts<? ORDER BY symbol, ts"
++    for r in store.execute(q, [*symbols, start_ms, end_ms]):
+         out[r[0]].append(r[1:])
+     return out
+ 
+@@ -609,8 +607,9 @@
+ ):
+     notional = margin * leverage
+     syms = {a[0] for a in alerts} | {"BTCUSDT"}
+-    c1m_map = load_series_map(store, "candles_1m", syms)
+-    c1d_map = load_series_map(store, "candles_1d", syms)
++    start = min((x[3] for x in alerts), default=end_ms)
++    c1m_map = load_series_map(store, "candles_1m", syms, start - 65 * ONE_MIN, end_ms)
++    c1d_map = load_series_map(store, "candles_1d", syms, (start // DAY - 60) * DAY, end_ms)
+ 
+     # Index BTC 1m close by ts for fast regime lookup
+     btc_by_ts = {b[0]: b[4] for b in c1m_map.get("BTCUSDT", [])}
+@@ -627,7 +626,7 @@
+         key = (sym, midnight)
+         if key not in st_cache:
+             closed_days = [b for b in c1d_map.get(sym, []) if b[0] < midnight]
+-            st_cache[key] = compute_supertrend(closed_days, period=10, mult=3.0)
++            st_cache[key] = compute_supertrend(closed_days[-60:], period=10, mult=3.0)
+         return st_cache[key]
+ 
+     seen_sym_side = defaultdict(int)
+@@ -1131,7 +1130,7 @@
+         if errors:
+             print(f"Fetch warnings ({len(errors)}): {list(errors.items())[:5]}", flush=True)
+     else:
+-        max_ts = store.execute("SELECT MAX(ts) FROM candles_1m").fetchone()[0]
++        max_ts = store.execute("SELECT MAX(ts) FROM candles_1m WHERE symbol='BTCUSDT'" ).fetchone()[0]
+         if max_ts:
+             end_ms = max_ts + ONE_MIN
+ 

@@ -1,0 +1,16 @@
+,value
+events,45346.0
+symbols,530.0
+unique_symbol_side_times,27531.0
+distinct_event_times,10264.0
+collision_clusters,3624.0
+collision_symbols,20029.0
+median_cluster,1.0
+p95_cluster,6.0
+largest_cluster,279.0
+up,11807.0
+down,33539.0
+signal_days,88.0
+avg_notional_capacity,66.34872335388928
+capacity_zero_share,0.0
+cap_below_500,0.9434790279186698
